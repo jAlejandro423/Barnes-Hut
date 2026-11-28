@@ -131,8 +131,38 @@ coincide, pero la deriva de energía falla. No es un bug; hay dos causas y se se
 Para la demo con cúmulos densos: bajar `--dt` primero; si además piden conservar la energía, bajar `--theta`
 (más precisión a cambio de más interacciones). Afecta a todas las versiones, no solo a MPI.
 
+### 2026-11-28 — Diseño MPI (`--partition morton`) y `mpi/partition.py`
+
+Un paso con P procesos: caja común (`Allreduce`) → cortes de Morton por costo → migración (`Alltoallv`)
+→ árbol local con el cubo GLOBAL → LET (`Alltoallv`) → recorrido local + cada LET → kick/drift local.
+Todas las llamadas son colectivas: no hay `Send`/`Recv` en pares. El riesgo de deadlock es que un proceso
+se salte una colectiva (un `return` si está vacío, un `if rank == 0` alrededor de un `Allreduce`), así
+que todo soporta procesos sin partículas.
+
+1. **Inicio**: el rank 0 lee el archivo y hace `Scatterv` por bloques con costo = 1; el primer paso ya
+   reparte por Morton. Descartado: que todos lean el archivo (P lecturas repetidas).
+2. **Cortes**: `Allgatherv` de códigos y costos de todas las partículas; cada proceso calcula los mismos
+   cortes (sin `Bcast`). Corte k = código de la primera partícula cuyo costo acumulado pasa k·total/P.
+   - Códigos y costos van en dos `Allgatherv`: un código de 63 bits no cabe exacto en float64 (53 bits).
+   - Descartado: `Gatherv` al rank 0 + `Bcast` (dos llamadas, los demás esperan igual).
+   - Descartado: histograma de costo por celdas gruesas con `Allreduce`: en `concentrada` el 90 % cae en
+     una celda y no se puede cortar dentro de ella.
+   - Riesgo conocido: partículas con el mismo código (misma celda de 1/2²¹) van siempre al mismo proceso;
+     si el corte cae dentro de ese grupo, el grupo entero se va a un lado y un proceso puede quedar vacío.
+3. **Migración**: `Alltoall` de conteos (el receptor necesita saber cuánto reservar) y un solo `Alltoallv`
+   con las partículas en `float64[n, 9]` (pos, vel, mass, id, cost; id exacto hasta 2⁵³).
+   Descartado: un `Alltoallv` por arreglo (5 llamadas que deben ir en el mismo orden en todos).
+4. **Caja común**: `Allreduce` MIN/MAX; un proceso vacío aporta lo = +inf, hi = -inf (`local_bounds`
+   falla con un arreglo vacío).
+5. Pruebas (`mpirun -n 1, 2, 4`, N = 10.000, costos al azar, un proceso empieza vacío): no se pierde ni
+   duplica ninguna partícula, cada proceso queda en su tramo, los datos llegan intactos, costo por proceso
+   con < 0,1 % de diferencia (las partículas varían 3 %). Los cortes coinciden en todos los procesos con
+   el cálculo centralizado; el cubo coincide con el secuencial.
+
 ## Decisiones pendientes (proponer antes de programar)
 
-- Distribución de partículas al inicio y entre pasos (quién lee el archivo, `Scatterv` / `Alltoallv`).
-- Criterio exacto del LET (θ contra la caja del dominio remoto, distancia mínima).
-- Cómo se reúnen las aceleraciones para `--dump-forces` (arreglo `ids` por partícula + `Gatherv`).
+- LET (aprobado en el diseño, falta programarlo): un nodo se poda para el proceso r solo si θ lo acepta a
+  la distancia mínima a la caja de r (`Allgather` de cajas); los nodos abiertos viajan como internos con
+  masa y centro de masa, así el receptor aplica su criterio normal. `Alltoall` de tamaños + `Alltoallv`
+  de un búfer float64; `node_next` se recalcula con `link_next`.
+- Salidas: `Gatherv` al rank 0 para `--dump-forces` y `--energy-log`; `Reduce(MAX)` por fase en `--timing`.
