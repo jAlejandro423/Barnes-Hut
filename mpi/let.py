@@ -108,3 +108,94 @@ def build_let(tree, src_pos, src_mass, box_lo, box_hi, theta):
     )
     link_next(let_tree)
     return let_tree, let_pos[:n_bodies].copy(), let_mass[:n_bodies].copy()
+
+
+NODE_COLUMNS = 12   # center(3) half mass com(3) | first_child n_children body_start body_count
+BODY_COLUMNS = 4    # x y z m
+
+
+def pack_let(let_tree, let_pos, let_mass):
+    """Un LET en un solo búfer float64 1D: primero los nodos [M, 12], después las partículas [K, 4].
+
+    Los enteros viajan como float64 (exactos hasta 2^53). node_next no viaja: el receptor lo recalcula.
+    """
+    t = let_tree
+    nodes = np.column_stack((t.node_center, t.node_half, t.node_mass, t.node_com,
+                             t.node_first_child, t.node_n_children, t.node_body_start, t.node_body_count))
+    bodies = np.column_stack((let_pos, let_mass))
+    return np.concatenate((nodes.ravel(), bodies.ravel())).astype(np.float64)
+
+
+def unpack_let(buffer, n_nodes, n_bodies):
+    """Inverso de pack_let. -> (let_tree, let_pos, let_mass), con node_next recalculado por link_next."""
+    nodes = buffer[:n_nodes * NODE_COLUMNS].reshape(n_nodes, NODE_COLUMNS)
+    bodies = buffer[n_nodes * NODE_COLUMNS:].reshape(n_bodies, BODY_COLUMNS)
+    let_tree = Tree(
+        np.ascontiguousarray(nodes[:, 0:3]), np.ascontiguousarray(nodes[:, 3]),
+        np.ascontiguousarray(nodes[:, 4]), np.ascontiguousarray(nodes[:, 5:8]),
+        nodes[:, 8].astype(np.int64), nodes[:, 9].astype(np.int64),
+        nodes[:, 10].astype(np.int64), nodes[:, 11].astype(np.int64),
+        np.full(n_nodes, -1, dtype=np.int64),
+    )
+    link_next(let_tree)
+    return let_tree, np.ascontiguousarray(bodies[:, 0:3]), np.ascontiguousarray(bodies[:, 3])
+
+
+def domain_boxes(pos, comm):
+    """Caja de las partículas de cada proceso, en todos los procesos. -> float64[P, 6] (lo, hi).
+
+    Comunicación: Allgather (colectiva y bloqueante; deadlock si un proceso no la llama).
+    Un proceso vacío aporta lo = +inf, hi = -inf: nadie le envía LET.
+    """
+    if pos.shape[0] > 0:
+        mine = np.concatenate((pos.min(axis=0), pos.max(axis=0)))
+    else:
+        mine = np.concatenate((np.full(3, np.inf), np.full(3, -np.inf)))
+    boxes = np.empty((comm.Get_size(), 6))
+    comm.Allgather(mine, boxes)
+    return boxes
+
+
+def exchange_lets(tree, src_pos, src_mass, theta, comm):
+    """Envía a cada proceso el LET que necesita y recibe los de los demás.
+
+    -> lista de (let_tree, let_pos, let_mass) recibidos (sin el propio ni los vacíos).
+
+    Comunicación (todas colectivas y bloqueantes; deadlock si un proceso no llega a alguna):
+      Allgather : cajas de todos los procesos (domain_boxes).
+      Alltoall  : cuántos nodos y partículas le mando a cada uno (2 enteros por par). El receptor los
+                  necesita para reservar el búfer y para saber dónde termina cada LET.
+      Alltoallv : los LET empaquetados, un tramo por destino, de tamaños distintos.
+    """
+    rank = comm.Get_rank()
+    n_procs = comm.Get_size()
+    boxes = domain_boxes(src_pos, comm)
+
+    send_sizes = np.zeros((n_procs, 2), dtype=np.int64)     # (nodos, partículas) por destino
+    buffers = []
+    for dest in range(n_procs):
+        lo, hi = boxes[dest, :3], boxes[dest, 3:]
+        if dest == rank or np.any(lo > hi):                 # yo mismo o un proceso vacío: nada
+            buffers.append(np.empty(0))
+            continue
+        let_tree, let_pos, let_mass = build_let(tree, src_pos, src_mass, lo, hi, theta)
+        send_sizes[dest] = (let_tree.node_half.shape[0], let_pos.shape[0])
+        buffers.append(pack_let(let_tree, let_pos, let_mass))
+
+    recv_sizes = np.empty((n_procs, 2), dtype=np.int64)
+    comm.Alltoall(send_sizes, recv_sizes)
+
+    send_counts = np.array([b.shape[0] for b in buffers], dtype=np.int64)
+    recv_counts = recv_sizes[:, 0] * NODE_COLUMNS + recv_sizes[:, 1] * BODY_COLUMNS
+    send = np.concatenate(buffers)
+    recv = np.empty(int(recv_counts.sum()))
+    comm.Alltoallv([send, send_counts], [recv, recv_counts])
+
+    received = []
+    offset = 0
+    for source in range(n_procs):
+        n_nodes, n_bodies = recv_sizes[source]
+        if n_nodes > 0:
+            received.append(unpack_let(recv[offset:offset + recv_counts[source]], n_nodes, n_bodies))
+        offset += recv_counts[source]
+    return received
