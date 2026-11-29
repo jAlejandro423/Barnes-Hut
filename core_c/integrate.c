@@ -45,7 +45,10 @@ double bh_potential_energy(const Vec3 *pos, const double *mass, int64_t n, doubl
             double dx = pos[j].x - pos[i].x;
             double dy = pos[j].y - pos[i].y;
             double dz = pos[j].z - pos[i].z;
-            row -= mass[i] * mass[j] / sqrt(dx * dx + dy * dy + dz * dz + eps2);
+            double r2 = dx * dx + dy * dy + dz * dz + eps2;
+            double r = sqrt(r2);
+            if (r2 * r == 0.0) continue;
+            row -= mass[i] * mass[j] / r;
         }
         u += row;
     }
