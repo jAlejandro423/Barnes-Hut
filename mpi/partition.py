@@ -65,6 +65,8 @@ def gather_codes_and_costs(codes, cost, comm):
     """Junta en TODOS los procesos los códigos y costos de todas las partículas.
 
     -> (all_codes uint64[N], all_cost float64[N]), en orden de rank.
+    Después cada proceso llama a splitters_from_costs con los mismos datos y obtiene los mismos cortes,
+    así que no hace falta un Bcast.
 
     Comunicación (las tres llamadas son colectivas y bloqueantes: nadie sigue hasta que todos llegan):
       allgather  : cuántas partículas tiene cada proceso (objeto Python pequeño, con pickle).
@@ -80,16 +82,6 @@ def gather_codes_and_costs(codes, cost, comm):
     comm.Allgatherv(np.ascontiguousarray(codes, dtype=np.uint64), [all_codes, counts])
     comm.Allgatherv(np.ascontiguousarray(cost, dtype=np.float64), [all_cost, counts])
     return all_codes, all_cost
-
-
-def morton_splitters(codes, cost, comm):
-    """Cortes de la curva de Morton por costo. Todos los procesos obtienen los mismos cortes
-    (mismos datos y mismo cálculo), así que no hace falta un Bcast.
-
-    codes uint64[n_local], cost float64[n_local] -> cortes uint64[P - 1].
-    """
-    all_codes, all_cost = gather_codes_and_costs(codes, cost, comm)
-    return splitters_from_costs(all_codes, all_cost, comm.Get_size())
 
 
 def destinations(codes, splitters):

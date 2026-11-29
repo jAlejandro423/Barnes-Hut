@@ -159,10 +159,58 @@ que todo soporta procesos sin partículas.
    con < 0,1 % de diferencia (las partículas varían 3 %). Los cortes coinciden en todos los procesos con
    el cálculo centralizado; el cubo coincide con el secuencial.
 
+### 2026-11-29 — `mpi/let.py` y la integración en `mpi/main.py`
+
+1. **Poda del LET** (`can_prune`, `PUNTO DE MODIFICACIÓN`): un nodo interno se vuelve pseudo-hoja solo si
+   θ lo acepta a la **distancia mínima** a la caja de las partículas del receptor (si se acepta en el
+   punto más cercano, se acepta en todos). Las hojas nunca se podan y viajan con sus partículas.
+   Los nodos abiertos viajan como internos con masa y centro de masa: el receptor les aplica su criterio
+   con la distancia real. Por eso el LET da **bit a bit** las mismas aceleraciones que el árbol completo
+   del emisor (probado en las 4 distribuciones, θ = 0,5 y 0, P = 1, 2, 4 y con un proceso vacío).
+   - Descartado: distancia al centro de la caja remota (podría podar un nodo que una partícula del borde
+     necesitaba abierto; el error ya no estaría acotado por θ).
+   - Construcción por niveles, como `build_tree`: al abrir un nodo se agregan todos sus hijos seguidos.
+2. **Intercambio**: `Allgather` de cajas (un proceso vacío aporta +inf/-inf y no recibe LET), `Alltoall`
+   de (nodos, partículas) por destino y un `Alltoallv` de un búfer float64 por destino (nodos [M, 12] y
+   partículas [K, 4]; enteros exactos en float64). `node_next` no viaja: el receptor llama a `link_next`.
+3. **Problema conocido: la caja de un tramo de Morton es muy grande.** Un tramo no es compacto en el
+   espacio: un pedazo de la nube densa y unas partículas sueltas lejos dan una caja de hasta el 75 % del
+   cubo. N = 20.000, P = 4, θ = 0,5, fracción de partículas remotas que viaja en el LET: uniforme 31 %,
+   dos_cumulos 32 %, plummer 60 %, concentrada 85 %. Mejora posible: describir cada proceso con varias
+   cajas (las de los nodos de su árbol con pocas partículas) y podar contra la más cercana.
+   Se dejó para después de tener la versión completa y medir `comunicacion`.
+4. **Reparto inicial = migración desde el rank 0** (cambió la decisión 1, que decía `Scatterv` por
+   bloques): el rank 0 lee el archivo, los demás empiezan vacíos y se llama a la misma `redistribute` de
+   cada paso con costo 1. Una función menos, y desde el primer paso el reparto ya es por Morton.
+5. **Salidas**: `gather` de conteos + `Gatherv` al rank 0 para `--dump-forces` (filas id, ax, ay, az;
+   `acc_orig[id] = acc`) y `--energy-log` (U necesita todas las posiciones). `--timing` con `Reduce(MAX)`:
+   el proceso más lento decide cuánto dura el paso. Al final se imprime la carga por proceso.
+6. **Fases**: `gather_codes_and_costs`, `migrate` y `exchange_lets` cuentan como `comunicacion` (esta
+   última incluye construir los LET); `splitters_from_costs` (argsort de N) cuenta como `ordenamiento`.
+   Ojo al interpretar: el tiempo de espera dentro de una colectiva (por desbalance) también cae en
+   `comunicacion`.
+7. **Resultados**:
+   - `verify.py --workers 1, 2, 4` PASA en uniforme (θ = 0,5 y 0), plummer y dos_cumulos. Mismos errores
+     que el secuencial (con P = 4: uniforme 3,8e-3, plummer 2,9e-3); deriva de energía igual (3,1e-4 en
+     uniforme).
+   - Reparto por costo, N = 4.000, P = 4: desbalance (máximo / promedio) en concentrada 1,24 con costo 1
+     (por número de partículas) y 1,00 con el costo medido, aunque las partículas por proceso van de 784
+     a 1.136.
+   - Tiempos N = 20.000, 10 pasos (proceso más lento):
+
+     | P | uniforme total | recorrido | comunicacion | concentrada total | recorrido | comunicacion |
+     |---|----------------|-----------|--------------|-------------------|-----------|--------------|
+     | 1 | 1,08 s         | 1,00 s    | 0,05 s       | 1,67 s            | 1,58 s    | 0,04 s       |
+     | 2 | 0,61 s         | 0,53 s    | 0,06 s       | 0,89 s            | 0,75 s    | 0,11 s       |
+     | 4 | 0,48 s         | 0,34 s    | 0,16 s       | 0,72 s            | 0,49 s    | 0,25 s       |
+     | 8 | 0,51 s         | 0,27 s    | 0,25 s       | 0,70 s            | 0,42 s    | 0,30 s       |
+
+     Speedup en uniforme: 1,8 con P = 2, 2,3 con P = 4, 2,1 con P = 8. El recorrido no baja a la cuarta
+     parte con P = 4 porque recorrer P árboles separados cuesta más interacciones que un solo árbol
+     global. La comunicación crece con P (más LET y el `Allgatherv` de N códigos) y con P = 8 ya pesa
+     tanto como el recorrido. Con P = 8 además se usan los hilos de Hyper-Threading.
+
 ## Decisiones pendientes (proponer antes de programar)
 
-- LET (aprobado en el diseño, falta programarlo): un nodo se poda para el proceso r solo si θ lo acepta a
-  la distancia mínima a la caja de r (`Allgather` de cajas); los nodos abiertos viajan como internos con
-  masa y centro de masa, así el receptor aplica su criterio normal. `Alltoall` de tamaños + `Alltoallv`
-  de un búfer float64; `node_next` se recalcula con `link_next`.
-- Salidas: `Gatherv` al rank 0 para `--dump-forces` y `--energy-log`; `Reduce(MAX)` por fase en `--timing`.
+- Mejora del LET con varias cajas por proceso (medir `comunicacion` antes y después).
+- `--partition orb`: bisección recursiva por costo; solo cambia el cálculo de `dest` en `redistribute`.
