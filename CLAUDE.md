@@ -76,6 +76,11 @@ N va de 20.000 a 200.000 partículas. Proyecto de grupo de 3 integrantes (A, B, 
   @njit potential_energy(pos, mass, eps) -> float                # O(N²), solo N pequeño
   ```
 - El ciclo KDK va en cada `main.py`, no en `integrate.py`. Celda aceptada si `(2·node_half)² < θ²·d²`.
+- Interacción de un par (en todas las versiones, también `direct_sum.py` y la energía): se salta si
+  `r2·sqrt(r2) == 0` (ε = 0 o puntos coincidentes); no se comparan índices. Sin esto, Numba lanza
+  `ZeroDivisionError` y C/CUDA producen NaN en silencio.
+- Convención de bits de Morton: en cada nivel `octante = (bit_x << 2) | (bit_y << 1) | bit_z`; el octante
+  del nivel `L` (raíz = 0) es `(code >> 3*(20 - L)) & 7`. `tree.py` calcula el centro de cada hijo con ella.
 - Un nodo es hoja si `node_n_children == 0`. `node_body_start` indexa el arreglo `src_*` que se pasa con
   el árbol. Los hijos de un nodo son contiguos.
 - **LET**: cada envío es un `Tree` independiente con sus propias `src_pos`/`src_mass`. Los nodos podados
@@ -90,7 +95,8 @@ N va de 20.000 a 200.000 partículas. Proyecto de grupo de 3 integrantes (A, B, 
   `--input --steps --dt --theta --eps --workers --partition --dump-forces --energy-log --timing`
 - Salidas:
   - `--dump-forces`: aceleraciones del paso 0, N filas × 3 columnas, en el orden original de entrada.
-  - `--energy-log`: CSV `step,K,U,E`.
+  - `--energy-log`: CSV `step,K,U,E`, una fila por paso de 0 a `--steps`, números con `%.17g`
+    (`verify.py` compara el E0 con tolerancia 1e-8; con `%.6g` falla).
   - `--timing`: CSV `version,N,P,fase,segundos`.
 - Fases de tiempo: `arbol`, `ordenamiento`, `recorrido`, `integracion`, y `comunicacion` en MPI.
 - En Numba, la primera llamada compila: hacer un paso de calentamiento y no medirlo.

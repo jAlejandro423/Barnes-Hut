@@ -27,7 +27,12 @@ Ver la sección "Interfaz del núcleo Python (acordada por A y B)" del `CLAUDE.m
    `Allreduce` de `lo`/`hi` entre ambas y todos los procesos usen los mismos códigos de Morton.
 3. **Fuentes y objetivos separados en el recorrido** (`src_pos`/`src_mass` y `tgt_pos`): python_mp y MPI
    calculan solo un subconjunto de partículas, y el mismo recorrido sirve para cada LET.
-   - La autointeracción no se excluye: con suavizado, `r_j - r_i = 0` da fuerza 0.
+   - La autointeracción no se excluye por índice (fuentes y objetivos son arreglos distintos, y en el LET
+     ni siquiera son las mismas partículas). Con ε > 0 su fuerza es 0. Con ε = 0, o ε tan pequeño que
+     r²·sqrt(r²) da 0, se salta el par: sin eso Numba lanza ZeroDivisionError y en C sale NaN en silencio.
+     Lo detectó A probando `direct_sum.py` con ε = 0 (yo había escrito que el suavizado bastaba siempre).
+     A propuso `r2 == 0`; se cambió a `r2·sqrt(r2) == 0` porque con ε = 1e-160 queda ε² = 1e-320 ≠ 0,
+     pero r³ sí da 0.
 4. **`integrate.py` lo escribe A**: son unas 30 líneas y va junto a la verificación de energía de
    `tools/verify.py`, que es de A. B ya tiene la versión más difícil.
    - Descartado: que lo escriba B porque su paso 1 lo necesita; basta con acordar la firma, y B revisa
@@ -40,8 +45,172 @@ Ver la sección "Interfaz del núcleo Python (acordada por A y B)" del `CLAUDE.m
    - Descartado: fusionar el LET con el árbol local (hay que reenlazar índices y `node_next`; frágil).
    - Con θ = 0 el criterio del emisor abre todo, no hay pseudo-hojas y MPI coincide con la suma directa.
 
+### 2026-11-21 — `core_py/morton.py`
+
+1. **Cubo, no caja**: lado = mayor lado de la caja, centrado en ella, con margen relativo `1e-6`.
+   El octree necesita celdas cúbicas (`node_half` es un solo número). Sin margen, la partícula del borde
+   superior se normalizaría a 2²¹ exacto, que necesita 22 bits.
+2. **Intercalado con un bucle de 21 niveles** desde la raíz: `code = (code << 3) | octante`.
+   - Descartado: "números mágicos" (máscaras y desplazamientos). Algo más rápido, pero ilegible y no se
+     reconstruye de memoria. El bucle tarda ~0,006 s para N = 200.000.
+   - Se calcula en `int64` y se guarda en `uint64`: en Numba, `uint64` con `int64` da `float64` y se
+     perderían bits.
+3. **Convención de bits fija** (`octante = (bit_x << 2) | (bit_y << 1) | bit_z`), escrita en el `CLAUDE.md`
+   raíz. Descartado dejarla implícita: si `tree.py` usara otro orden, el árbol saldría mal sin ningún error.
+4. **`np.argsort(kind="stable")`** fuera de Numba: reproducible con códigos repetidos. Descartado radix sort
+   propio (más código sin ganancia en Python). ~0,018 s para N = 200.000.
+5. Riesgo para la demo: con `concentrada` y pocas partículas lejanas, el cubo es enorme, muchas partículas
+   comparten código en el nivel 21 y quedan hojas grandes de suma directa (O(k²)). Ver `MAX_DEPTH`.
+
+### 2026-11-25 — `core_py/traverse.py`
+
+1. **Tres funciones pequeñas**: `pair_accel` (fórmula y protección de ε = 0), `accept_cell` (criterio θ,
+   `PUNTO DE MODIFICACIÓN`) y `accel_one` (recorrido). Todas las interacciones pasan por `pair_accel`:
+   hojas, celdas aceptadas y pseudo-hojas, así que la protección y la fórmula están en un solo lugar.
+   - Descartado: todo dentro de `accel_one` (un cambio de θ o de fórmula en la demo quedaría enterrado).
+2. **Recorrido con `node_next`, sin pila ni recursión**: hoja o celda aceptada → `node_next`; celda
+   rechazada → `node_first_child`. Termina en -1.
+   - Descartado: pila explícita (funciona, pero `node_next` ya existe y es lo que porta CUDA) y recursión
+     (el enunciado pide recorrido sin recursión; CUDA la evita).
+3. **Hojas con partículas siempre por suma directa**, sin probar θ: cubre las hojas grandes de `MAX_DEPTH`.
+4. **Costo = interacciones evaluadas** (partículas + celdas) por objetivo; es lo que reparten python_mp y MPI.
+5. **`compute_accelerations` sin `parallel=True`**: el paralelismo lo ponen python_mp y MPI con procesos;
+   mezclar hilos de Numba con procesos confundiría las mediciones.
+6. **Riesgo con θ grande**: con la distancia al centro de masa, si θ ≥ 1/sqrt(3) ≈ 0,58 una celda puede
+   aceptarse aunque contenga a la propia partícula (el centro de masa puede estar a una diagonal de ella).
+   Con θ = 0,5 no pasa. Alternativas documentadas en `accept_cell`: distancia al centro geométrico, o
+   exigir además d > tamaño.
+7. Resultados (N = 2.000, contra `direct_sum.py` del PR #3, criterio de `verify.py`):
+   - θ = 0: error ~1e-15 en las 4 distribuciones (no 0 exacto: se suma en orden de Morton y la referencia
+     en orden de entrada).
+   - θ = 0,5: mediana entre 2,8e-3 (plummer) y 1,3e-2 (concentrada, la más cercana al límite 2,5e-2,
+     porque la nube densa mide lo mismo que ε).
+   - Costo con θ = 0,5 en plummer: mínimo 52, medio 514, máximo 872 interacciones. La partícula más cara
+     cuesta 17 veces la más barata: repartir por número de partículas desbalancea.
+   - Fuentes partidas en 2 árboles y sumadas (como el LET): misma precisión contra la suma directa
+     (mediana 3,3e-3 contra 2,8e-3 con un solo árbol).
+   - N = 20.000 uniforme, θ = 0,5: árbol + recorrido en 0,11 s por paso (sin compilación).
+
+### 2026-11-25 — `mpi/main.py`, versión secuencial (P = 1)
+
+1. **El secuencial es el esqueleto de `mpi/main.py`**: el ciclo, el CLI y las salidas son los definitivos;
+   el reparto por costo, el LET y `comunicacion` se agregan encima. Se corre sin `mpirun`.
+   - Descartado: un archivo secuencial aparte (no está en la estructura, duplicaría código).
+2. **Las partículas se reordenan físicamente cada paso con un arreglo `ids`** (índice en el archivo).
+   `--dump-forces` usa `acc_orig[ids] = acc`. En MPI las partículas migran y `ids` hace falta igual.
+   - Descartado: dejar los arreglos en orden de entrada y ordenar copias (no sirve cuando migran).
+   - `sort_particles` reordena pos, vel, mass e ids con la misma permutación: si vel quedara en el orden
+     viejo, el kick mezclaría velocidades. Las fuerzas del paso 0 no lo detectarían; la energía sí.
+3. **Salidas con `%.17g`**: con `%.6g` falla E0 en `verify.py` (tolerancia 1e-8) aunque el cálculo esté bien.
+4. **Tiempos**: suma por fase de todos los pasos; la energía no se mide. El calentamiento de Numba se hace
+   con 64 partículas (Numba compila según los tipos, no según el tamaño), así no cuesta un paso completo.
+5. Resultados con `verify.py` del PR #3 (N = 2.000, 100 pasos): PASA en uniforme (θ = 0,5 y θ = 0),
+   plummer y dos_cumulos. E0 coincide hasta ~1e-14. Deriva de energía en uniforme 3e-4 con θ = 0,5 y
+   2,2e-4 con θ = 0: viene del integrador (dt), no del árbol.
+6. Tiempos con N = 20.000 uniforme, 20 pasos: recorrido 2,87 s (96 %), ordenamiento 0,07 s, árbol 0,04 s,
+   integración 0,01 s. El recorrido es lo que hay que repartir; la fracción secuencial (orden + árbol)
+   es ~4 %, lo que limita el speedup teórico (Amdahl) si esa parte no se paraleliza.
+
+### 2026-11-26 — `concentrada` no conserva la energía con los valores por defecto
+
+Con `verify.py` ya fusionado (N = 2.000, 100 pasos): fuerzas bien (mediana 1,3e-2, límite 2,5e-2) y E0
+coincide, pero la deriva de energía falla. No es un bug; hay dos causas y se separaron con mediciones:
+
+1. **dt demasiado grande**: la nube densa tiene σ = 1e-3, igual que ε, y colapsa en seguida. Con
+   dt = 1e-3 la energía cambia 600 % en el paso 1. Con θ = 0 (suma directa) y dt = 1e-6 se conserva
+   (deriva 5,9e-6): el integrador y las fuerzas exactas están bien.
+2. **Aproximación del árbol**: con dt = 1e-6 la deriva baja con θ, más o menos como θ²:
+
+   | θ                   | 0,5    | 0,4    | 0,3    | 0,2    | 0      |
+   |---------------------|--------|--------|--------|--------|--------|
+   | deriva (dt = 1e-6)  | 3,7e-3 | 2,2e-3 | 1,0e-3 | 2,8e-4 | 5,9e-6 |
+
+   Las fuerzas del árbol no salen exactamente de un potencial, y el error pesa más donde la nube densa
+   domina la energía (E0 = -182 contra -0,94 en uniforme).
+
+Para la demo con cúmulos densos: bajar `--dt` primero; si además piden conservar la energía, bajar `--theta`
+(más precisión a cambio de más interacciones). Afecta a todas las versiones, no solo a MPI.
+
+### 2026-11-28 — Diseño MPI (`--partition morton`) y `mpi/partition.py`
+
+Un paso con P procesos: caja común (`Allreduce`) → cortes de Morton por costo → migración (`Alltoallv`)
+→ árbol local con el cubo GLOBAL → LET (`Alltoallv`) → recorrido local + cada LET → kick/drift local.
+Todas las llamadas son colectivas: no hay `Send`/`Recv` en pares. El riesgo de deadlock es que un proceso
+se salte una colectiva (un `return` si está vacío, un `if rank == 0` alrededor de un `Allreduce`), así
+que todo soporta procesos sin partículas.
+
+1. **Inicio**: el rank 0 lee el archivo y hace `Scatterv` por bloques con costo = 1; el primer paso ya
+   reparte por Morton. Descartado: que todos lean el archivo (P lecturas repetidas).
+2. **Cortes**: `Allgatherv` de códigos y costos de todas las partículas; cada proceso calcula los mismos
+   cortes (sin `Bcast`). Corte k = código de la primera partícula cuyo costo acumulado pasa k·total/P.
+   - Códigos y costos van en dos `Allgatherv`: un código de 63 bits no cabe exacto en float64 (53 bits).
+   - Descartado: `Gatherv` al rank 0 + `Bcast` (dos llamadas, los demás esperan igual).
+   - Descartado: histograma de costo por celdas gruesas con `Allreduce`: en `concentrada` el 90 % cae en
+     una celda y no se puede cortar dentro de ella.
+   - Riesgo conocido: partículas con el mismo código (misma celda de 1/2²¹) van siempre al mismo proceso;
+     si el corte cae dentro de ese grupo, el grupo entero se va a un lado y un proceso puede quedar vacío.
+3. **Migración**: `Alltoall` de conteos (el receptor necesita saber cuánto reservar) y un solo `Alltoallv`
+   con las partículas en `float64[n, 9]` (pos, vel, mass, id, cost; id exacto hasta 2⁵³).
+   Descartado: un `Alltoallv` por arreglo (5 llamadas que deben ir en el mismo orden en todos).
+4. **Caja común**: `Allreduce` MIN/MAX; un proceso vacío aporta lo = +inf, hi = -inf (`local_bounds`
+   falla con un arreglo vacío).
+5. Pruebas (`mpirun -n 1, 2, 4`, N = 10.000, costos al azar, un proceso empieza vacío): no se pierde ni
+   duplica ninguna partícula, cada proceso queda en su tramo, los datos llegan intactos, costo por proceso
+   con < 0,1 % de diferencia (las partículas varían 3 %). Los cortes coinciden en todos los procesos con
+   el cálculo centralizado; el cubo coincide con el secuencial.
+
+### 2026-11-29 — `mpi/let.py` y la integración en `mpi/main.py`
+
+1. **Poda del LET** (`can_prune`, `PUNTO DE MODIFICACIÓN`): un nodo interno se vuelve pseudo-hoja solo si
+   θ lo acepta a la **distancia mínima** a la caja de las partículas del receptor (si se acepta en el
+   punto más cercano, se acepta en todos). Las hojas nunca se podan y viajan con sus partículas.
+   Los nodos abiertos viajan como internos con masa y centro de masa: el receptor les aplica su criterio
+   con la distancia real. Por eso el LET da **bit a bit** las mismas aceleraciones que el árbol completo
+   del emisor (probado en las 4 distribuciones, θ = 0,5 y 0, P = 1, 2, 4 y con un proceso vacío).
+   - Descartado: distancia al centro de la caja remota (podría podar un nodo que una partícula del borde
+     necesitaba abierto; el error ya no estaría acotado por θ).
+   - Construcción por niveles, como `build_tree`: al abrir un nodo se agregan todos sus hijos seguidos.
+2. **Intercambio**: `Allgather` de cajas (un proceso vacío aporta +inf/-inf y no recibe LET), `Alltoall`
+   de (nodos, partículas) por destino y un `Alltoallv` de un búfer float64 por destino (nodos [M, 12] y
+   partículas [K, 4]; enteros exactos en float64). `node_next` no viaja: el receptor llama a `link_next`.
+3. **Problema conocido: la caja de un tramo de Morton es muy grande.** Un tramo no es compacto en el
+   espacio: un pedazo de la nube densa y unas partículas sueltas lejos dan una caja de hasta el 75 % del
+   cubo. N = 20.000, P = 4, θ = 0,5, fracción de partículas remotas que viaja en el LET: uniforme 31 %,
+   dos_cumulos 32 %, plummer 60 %, concentrada 85 %. Mejora posible: describir cada proceso con varias
+   cajas (las de los nodos de su árbol con pocas partículas) y podar contra la más cercana.
+   Se dejó para después de tener la versión completa y medir `comunicacion`.
+4. **Reparto inicial = migración desde el rank 0** (cambió la decisión 1, que decía `Scatterv` por
+   bloques): el rank 0 lee el archivo, los demás empiezan vacíos y se llama a la misma `redistribute` de
+   cada paso con costo 1. Una función menos, y desde el primer paso el reparto ya es por Morton.
+5. **Salidas**: `gather` de conteos + `Gatherv` al rank 0 para `--dump-forces` (filas id, ax, ay, az;
+   `acc_orig[id] = acc`) y `--energy-log` (U necesita todas las posiciones). `--timing` con `Reduce(MAX)`:
+   el proceso más lento decide cuánto dura el paso. Al final se imprime la carga por proceso.
+6. **Fases**: `gather_codes_and_costs`, `migrate` y `exchange_lets` cuentan como `comunicacion` (esta
+   última incluye construir los LET); `splitters_from_costs` (argsort de N) cuenta como `ordenamiento`.
+   Ojo al interpretar: el tiempo de espera dentro de una colectiva (por desbalance) también cae en
+   `comunicacion`.
+7. **Resultados**:
+   - `verify.py --workers 1, 2, 4` PASA en uniforme (θ = 0,5 y 0), plummer y dos_cumulos. Mismos errores
+     que el secuencial (con P = 4: uniforme 3,8e-3, plummer 2,9e-3); deriva de energía igual (3,1e-4 en
+     uniforme).
+   - Reparto por costo, N = 4.000, P = 4: desbalance (máximo / promedio) en concentrada 1,24 con costo 1
+     (por número de partículas) y 1,00 con el costo medido, aunque las partículas por proceso van de 784
+     a 1.136.
+   - Tiempos N = 20.000, 10 pasos (proceso más lento):
+
+     | P | uniforme total | recorrido | comunicacion | concentrada total | recorrido | comunicacion |
+     |---|----------------|-----------|--------------|-------------------|-----------|--------------|
+     | 1 | 1,08 s         | 1,00 s    | 0,05 s       | 1,67 s            | 1,58 s    | 0,04 s       |
+     | 2 | 0,61 s         | 0,53 s    | 0,06 s       | 0,89 s            | 0,75 s    | 0,11 s       |
+     | 4 | 0,48 s         | 0,34 s    | 0,16 s       | 0,72 s            | 0,49 s    | 0,25 s       |
+     | 8 | 0,51 s         | 0,27 s    | 0,25 s       | 0,70 s            | 0,42 s    | 0,30 s       |
+
+     Speedup en uniforme: 1,8 con P = 2, 2,3 con P = 4, 2,1 con P = 8. El recorrido no baja a la cuarta
+     parte con P = 4 porque recorrer P árboles separados cuesta más interacciones que un solo árbol
+     global. La comunicación crece con P (más LET y el `Allgatherv` de N códigos) y con P = 8 ya pesa
+     tanto como el recorrido. Con P = 8 además se usan los hilos de Hyper-Threading.
+
 ## Decisiones pendientes (proponer antes de programar)
 
-- Distribución de partículas al inicio y entre pasos (quién lee el archivo, `Scatterv` / `Alltoallv`).
-- Criterio exacto del LET (θ contra la caja del dominio remoto, distancia mínima).
-- Cómo se reúnen las aceleraciones para `--dump-forces` (arreglo `ids` por partícula + `Gatherv`).
+- Mejora del LET con varias cajas por proceso (medir `comunicacion` antes y después).
+- `--partition orb`: bisección recursiva por costo; solo cambia el cálculo de `dest` en `redistribute`.
