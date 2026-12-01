@@ -2,7 +2,9 @@
 
 --partition morton: la curva de Morton se corta en P tramos con el mismo costo total. El proceso r es
 dueño de los códigos en [cortes[r-1], cortes[r]) (el primero empieza en 0 y el último no tiene fin).
+--partition orb: bisección recursiva del espacio (planos perpendiculares al eje más largo) por costo.
 Costo de una partícula = interacciones que evaluó en el paso anterior (1 en el paso 0).
+Las dos estrategias solo deciden el destino de cada partícula; la migración (migrate) es la misma.
 """
 import os
 import sys
@@ -90,6 +92,69 @@ def destinations(codes, splitters):
     side="right": un código igual a un corte pertenece al tramo de la derecha (ver splitters_from_costs).
     """
     return np.searchsorted(splitters, codes, side="right")
+
+
+def longest_axis(pos):
+    """Eje (0 = x, 1 = y, 2 = z) en el que la caja de estas partículas es más larga.
+
+    PUNTO DE MODIFICACIÓN: eje de corte de ORB. Alternativas: alternar x, y, z según el nivel, o el eje
+    de mayor varianza (menos sensible a unas pocas partículas lejanas que estiran la caja).
+    """
+    extent = pos.max(axis=0) - pos.min(axis=0)
+    return int(np.argmax(extent))
+
+
+def orb_split(all_pos, all_cost, idx, first_proc, n_procs, dest):
+    """Bisección recursiva: reparte las partículas idx entre los procesos first_proc .. first_proc+n_procs-1.
+
+    Escribe el proceso de cada partícula en dest[idx]. Se corta con un plano perpendicular al eje más
+    largo, en la coordenada donde el costo acumulado llega a la fracción de la mitad izquierda
+    (n_left / n_procs; con P impar las mitades no son iguales). Profundidad: log2(P) niveles.
+    """
+    if idx.shape[0] == 0:               # grupo sin partículas: sus procesos quedan vacíos
+        return
+    if n_procs == 1:
+        dest[idx] = first_proc
+        return
+    n_left = n_procs // 2
+    axis = longest_axis(all_pos[idx])
+    order = idx[np.argsort(all_pos[idx, axis], kind="stable")]      # idx ordenado por la coordenada
+    cumulative = np.cumsum(all_cost[order])
+    target = cumulative[-1] * n_left / n_procs
+    cut = np.searchsorted(cumulative, target, side="right")         # misma regla que los cortes de Morton
+    orb_split(all_pos, all_cost, order[:cut], first_proc, n_left, dest)
+    orb_split(all_pos, all_cost, order[cut:], first_proc + n_left, n_procs - n_left, dest)
+
+
+def orb_destinations(all_pos, all_cost, n_parts):
+    """--partition orb: proceso de cada partícula por bisección recursiva del espacio según el costo. Sin MPI.
+
+    all_pos float64[N,3], all_cost float64[N] (de TODAS las partículas) -> dest int64[N].
+    Cada proceso queda con una caja compacta del espacio (a diferencia de un tramo de Morton).
+    """
+    dest = np.zeros(all_pos.shape[0], dtype=np.int64)
+    orb_split(all_pos, all_cost, np.arange(all_pos.shape[0]), 0, n_parts, dest)
+    return dest
+
+
+def gather_positions_and_costs(pos, cost, comm):
+    """Junta en TODOS los procesos las posiciones y costos de todas las partículas (para ORB).
+
+    -> (all_pos float64[N,3], all_cost float64[N], offset): en orden de rank; las partículas de este
+    proceso son all_pos[offset : offset + n_local].
+
+    Comunicación (colectivas y bloqueantes; deadlock si un proceso no las llama):
+      allgather  : cuántas partículas tiene cada proceso.
+      Allgatherv : las posiciones (3 float64 por partícula: los conteos van × 3).
+      Allgatherv : los costos.
+    """
+    counts = np.array(comm.allgather(pos.shape[0]), dtype=np.int64)
+    offset = int(counts[:comm.Get_rank()].sum())
+    all_pos = np.empty((int(counts.sum()), 3))
+    all_cost = np.empty(int(counts.sum()))
+    comm.Allgatherv(np.ascontiguousarray(pos, dtype=np.float64), [all_pos, counts * 3])
+    comm.Allgatherv(np.ascontiguousarray(cost, dtype=np.float64), [all_cost, counts])
+    return all_pos, all_cost, offset
 
 
 PACK_COLUMNS = 9    # x y z | vx vy vz | m | id | costo
