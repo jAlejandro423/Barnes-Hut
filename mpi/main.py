@@ -12,6 +12,7 @@ import argparse
 import os
 import sys
 import time
+import traceback
 
 import numpy as np
 
@@ -310,4 +311,12 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    # Si un proceso lanza una excepción y termina, los demás se quedan esperando para siempre en la
+    # siguiente colectiva (deadlock: el programa se cuelga sin mostrar nada). Abort termina a TODOS los
+    # procesos, así el error se ve y mpirun sale con código distinto de 0.
+    try:
+        main()
+    except Exception:
+        traceback.print_exc()
+        sys.stdout.flush()
+        MPI.COMM_WORLD.Abort(1)
