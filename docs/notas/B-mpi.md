@@ -210,7 +210,63 @@ que todo soporta procesos sin partículas.
      global. La comunicación crece con P (más LET y el `Allgatherv` de N códigos) y con P = 8 ya pesa
      tanto como el recorrido. Con P = 8 además se usan los hilos de Hyper-Threading.
 
+### 2026-11-30 — `--partition orb` y dos arreglos de la revisión
+
+1. **ORB con el mismo patrón que Morton**: `Allgatherv` de posiciones y costos, cada proceso calcula la
+   misma bisección y toma el destino de sus partículas de su tramo (los datos llegan en orden de rank);
+   después, la misma `migrate`. Solo cambia la rama de `redistribute` (`PUNTO DE MODIFICACIÓN`).
+   - Descartado: buscar la mediana en paralelo con `Allreduce` iterativos (más código, difícil de
+     cambiar en la demo).
+   - `orb_split` es recursiva: profundidad log₂P y se lee como "bisección recursiva". El enunciado
+     prohíbe la recursión solo en el recorrido del árbol.
+   - Eje de corte = lado más largo de la caja del grupo (`longest_axis`, `PUNTO DE MODIFICACIÓN`).
+     Alternativas: alternar x, y, z, o el eje de mayor varianza.
+   - P impar: la primera mitad recibe P//2 procesos y su fracción del costo (1/3 con P = 3).
+2. **Resultados** (`verify.py --cmd "mpirun -n P python mpi/main.py --partition orb"`): PASA con
+   P = 1, 2, 3, 4 en uniforme (θ = 0,5 y 0), plummer y dos_cumulos. El error cambia un poco con P (plummer
+   2,8e-3 con P = 1 y 4,0e-3 con P = 2), porque cada proceso aproxima con su propio árbol. Desbalance de
+   costo 1,000 con P = 2 a 8 y cajas sin superposición.
+3. **Morton contra ORB: no hay un ganador absoluto.**
+   - Fracción de partículas remotas que viaja en el LET (N = 20.000, θ = 0,5):
+
+     | Distribución | ORB P = 4 | Morton P = 4 | ORB P = 8 | Morton P = 8 |
+     |--------------|-----------|--------------|-----------|--------------|
+     | uniforme     | 14 %      | 34 %         | 10 %      | 29 %         |
+     | plummer      | 25 %      | 60 %         | 19 %      | 48 %         |
+     | dos_cumulos  | 15 %      | 43 %         | 15 %      | 35 %         |
+     | concentrada  | 23 %      | 83 %         | 17 %      | 61 %         |
+
+   - Interacciones totales en concentrada: P = 1: 14,10 M; P = 4: Morton 14,16 M, ORB 15,50 M (+10 %);
+     P = 8: Morton 14,23 M, ORB 17,11 M (+21 %).
+   - Tiempos con P = 8, N = 20.000, 10 pasos (proceso más lento):
+
+     | Caso                | Total  | Ordenamiento | Recorrido | Comunicación |
+     |---------------------|--------|--------------|-----------|--------------|
+     | uniforme Morton     | 0,58 s | 0,02 s       | 0,27 s    | 0,30 s       |
+     | uniforme ORB        | 0,57 s | 0,17 s       | 0,29 s    | 0,11 s       |
+     | concentrada Morton  | 0,83 s | 0,03 s       | 0,45 s    | 0,44 s       |
+     | concentrada ORB     | 0,89 s | 0,18 s       | 0,49 s    | 0,25 s       |
+
+   - Por qué: ORB da cajas compactas, así que el LET es ~3 veces más pequeño y se comunica menos. Pero sus
+     planos atraviesan celdas del octree: una celda partida entre dos procesos queda como dos pedazos en
+     dos árboles y ninguno se acepta como bloque, así que hay más interacciones. Los tramos de Morton son
+     casi siempre uniones de celdas completas (+1 %). Además ORB es secuencial y se repite en cada proceso
+     (log₂P `argsort` de N). En una sola máquina el `Alltoallv` es barato y Morton empata o gana; con P
+     grande o una red lenta, ORB ganaría.
+4. **Arreglo (observación de C en el PR #7)**: un proceso sin partículas ya no envía LET. Su árbol es una
+   raíz sin masa que el receptor contaba como una interacción más. Con N = 5 y P = 8 (3 procesos vacíos)
+   cada partícula contaba 8 interacciones en vez de 5.
+5. **Arreglo: una excepción en un proceso colgaba el programa.** Con un archivo de entrada vacío, el rank 0
+   lanzaba `IndexError` y terminaba, y el rank 1 se quedaba esperando para siempre en el `bcast` de N.
+   Es un deadlock: una colectiva que un proceso nunca alcanza. Ahora `main()` va dentro de un `try` que
+   imprime el error y llama a `MPI.COMM_WORLD.Abort(1)`, que termina a todos. Importa en la demo: un error
+   en una modificación hecha en vivo se ve en vez de colgarse sin mostrar nada.
+   - Descartado: lanzar con `python -m mpi4py` (hace lo mismo, pero hay que acordarse de escribirlo y
+     habría que cambiar `verify.py`, que es de A).
+
 ## Decisiones pendientes (proponer antes de programar)
 
-- Mejora del LET con varias cajas por proceso (medir `comunicacion` antes y después).
-- `--partition orb`: bisección recursiva por costo; solo cambia el cálculo de `dest` en `redistribute`.
+- Mejora del LET con varias cajas por proceso: menos urgente, ORB ya reduce el LET de concentrada del
+  83 % al 23 %. Decidir con las mediciones si vale la pena para Morton.
+- Mediciones para el informe (P = 1, 2, 4, 8, 12, 16; N de 20.000 a 200.000; las dos particiones).
+  Falta `tools/bench.py`: acordar en el grupo quién lo hace.

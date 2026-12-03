@@ -175,7 +175,9 @@ def exchange_lets(tree, src_pos, src_mass, theta, comm):
     buffers = []
     for dest in range(n_procs):
         lo, hi = boxes[dest, :3], boxes[dest, 3:]
-        if dest == rank or np.any(lo > hi):                 # yo mismo o un proceso vacío: nada
+        # Nada que enviar: a mí mismo, a un proceso vacío (no tiene a quién calcularle fuerzas) o si yo
+        # estoy vacío (mi árbol es una raíz sin masa: sumaría una interacción falsa al costo del otro).
+        if dest == rank or np.any(lo > hi) or src_pos.shape[0] == 0:
             buffers.append(np.empty(0))
             continue
         let_tree, let_pos, let_mass = build_let(tree, src_pos, src_mass, lo, hi, theta)

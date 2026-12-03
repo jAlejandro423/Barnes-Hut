@@ -12,6 +12,7 @@ import argparse
 import os
 import sys
 import time
+import traceback
 
 import numpy as np
 
@@ -26,8 +27,9 @@ from core_py.morton import morton_codes, morton_order                           
 from core_py.traverse import compute_accelerations                                     # noqa: E402
 from core_py.tree import build_tree, compute_mass_com                                   # noqa: E402
 from mpi.let import exchange_lets                                                       # noqa: E402
-from mpi.partition import (destinations, gather_codes_and_costs, global_cube,          # noqa: E402
-                           migrate, splitters_from_costs)
+from mpi.partition import (destinations, gather_codes_and_costs,                       # noqa: E402
+                           gather_positions_and_costs, global_cube, migrate,
+                           orb_destinations, splitters_from_costs)
 
 
 def parse_args():
@@ -40,7 +42,7 @@ def parse_args():
     parser.add_argument("--eps", type=float, default=1e-3)
     parser.add_argument("--workers", type=int, default=1, help="se ignora: P lo da mpirun -n")
     parser.add_argument("--partition", choices=["morton", "orb"], default="morton",
-                        help="morton: cortes de la curva por costo; orb: pendiente")
+                        help="morton: cortes de la curva por costo; orb: bisección recursiva por costo")
     parser.add_argument("--dump-forces", help="aceleraciones del paso 0, N×3, en el orden de entrada")
     parser.add_argument("--energy-log", help="CSV step,K,U,E (U es O(N²): solo para N pequeño)")
     parser.add_argument("--timing", help="CSV version,N,P,fase,segundos")
@@ -70,25 +72,33 @@ def add_time(times, phase, start):
     return now
 
 
-def redistribute(pos, vel, mass, ids, cost, comm, times):
+def redistribute(pos, vel, mass, ids, cost, partition, comm, times):
     """Reparte las partículas entre los procesos según el costo. Cada proceso llama con las suyas.
 
+    partition: "morton" o "orb" (--partition).
     -> (pos, vel, mass, ids, cost, origin, size): las partículas que ahora son de este proceso y el cubo
     global (el mismo en todos los procesos).
-    Todos los procesos llaman a las mismas colectivas en el mismo orden (global_cube, gather, migrate),
-    también los que no tienen partículas.
+    Todos los procesos llaman a las mismas colectivas en el mismo orden, también los que no tienen
+    partículas. El if de partition no rompe eso: partition viene de la línea de comandos y es igual en
+    todos los procesos, así que todos entran a la misma rama.
     """
     t = time.perf_counter()
     origin, size = global_cube(pos, comm)                       # Allreduce MIN/MAX
     t = add_time(times, "comunicacion", t)
-    codes = morton_codes(pos, origin, size)
-    t = add_time(times, "ordenamiento", t)
-    all_codes, all_cost = gather_codes_and_costs(codes, cost, comm)     # Allgatherv
-    t = add_time(times, "comunicacion", t)
-    # PUNTO DE MODIFICACIÓN: estrategia de particionado. Aquí se calcula a qué proceso va cada partícula
-    # (--partition morton: cortes de la curva por costo acumulado; ORB iría aquí).
-    splitters = splitters_from_costs(all_codes, all_cost, comm.Get_size())
-    dest = destinations(codes, splitters)
+    # PUNTO DE MODIFICACIÓN: estrategia de particionado. Cada rama calcula dest = proceso de cada
+    # partícula local; la migración de abajo es la misma para las dos.
+    if partition == "morton":           # cortes de la curva de Morton por costo acumulado
+        codes = morton_codes(pos, origin, size)
+        t = add_time(times, "ordenamiento", t)
+        all_codes, all_cost = gather_codes_and_costs(codes, cost, comm)          # Allgatherv
+        t = add_time(times, "comunicacion", t)
+        splitters = splitters_from_costs(all_codes, all_cost, comm.Get_size())
+        dest = destinations(codes, splitters)
+    else:                               # "orb": bisección recursiva del espacio por costo
+        all_pos, all_cost, offset = gather_positions_and_costs(pos, cost, comm)   # Allgatherv
+        t = add_time(times, "comunicacion", t)
+        all_dest = orb_destinations(all_pos, all_cost, comm.Get_size())
+        dest = all_dest[offset:offset + pos.shape[0]]                           # el tramo de mis partículas
     t = add_time(times, "ordenamiento", t)
     pos, vel, mass, ids, cost = migrate(pos, vel, mass, ids, cost, dest, comm)   # Alltoall + Alltoallv
     add_time(times, "comunicacion", t)
@@ -107,15 +117,16 @@ def sort_local(pos, vel, mass, ids, cost, origin, size):
     return pos[perm], vel[perm], mass[perm], ids[perm], cost[perm], codes[perm]
 
 
-def forces(pos, vel, mass, ids, cost, theta, eps, comm, times):
+def forces(pos, vel, mass, ids, cost, partition, theta, eps, comm, times):
     """Un cálculo de fuerzas con P procesos: reparto, árbol local, LET y recorrido.
 
     cost: interacciones de cada partícula en el paso anterior (1 en el paso 0); decide el reparto.
+    partition: "morton" o "orb" (--partition).
     -> (pos, vel, mass, ids, acc, cost): las partículas de este proceso (pueden ser otras que al entrar),
     en orden de Morton, con su aceleración y su costo nuevo (float64, viaja en la próxima migración).
     times: diccionario fase -> segundos acumulados de ESTE proceso.
     """
-    pos, vel, mass, ids, cost, origin, size = redistribute(pos, vel, mass, ids, cost, comm, times)
+    pos, vel, mass, ids, cost, origin, size = redistribute(pos, vel, mass, ids, cost, partition, comm, times)
     t = time.perf_counter()
     pos, vel, mass, ids, cost, codes = sort_local(pos, vel, mass, ids, cost, origin, size)
     t = add_time(times, "ordenamiento", t)
@@ -133,12 +144,13 @@ def forces(pos, vel, mass, ids, cost, theta, eps, comm, times):
     return pos, vel, mass, ids, acc, n_inter.astype(np.float64)
 
 
-def warm_up(pos, vel, mass, ids, cost, theta, eps, comm):
+def warm_up(pos, vel, mass, ids, cost, partition, theta, eps, comm):
     """Primera llamada a las funciones de Numba: compila. Cada proceso usa sus primeras 64 partículas
     (Numba compila según los tipos, no según el tamaño) y el resultado y el tiempo se descartan.
     Hace las mismas colectivas que un paso normal, así que todos los procesos deben llamarla."""
     k = min(64, pos.shape[0])
-    forces(pos[:k], vel[:k], mass[:k], ids[:k], cost[:k], theta, eps, comm, dict.fromkeys(PHASES, 0.0))
+    forces(pos[:k], vel[:k], mass[:k], ids[:k], cost[:k], partition, theta, eps,
+           comm, dict.fromkeys(PHASES, 0.0))
 
 
 def gather_rows(local, comm):
@@ -241,10 +253,6 @@ def main():
     n_procs = comm.Get_size()
     # Las condiciones sobre args son iguales en todos los procesos, así que todos toman el mismo camino
     # y llaman a las mismas colectivas. Solo la E/S va dentro de "if rank == 0".
-    if args.partition == "orb":
-        if rank == 0:
-            print("--partition orb todavía no está implementado; use --partition morton")
-        return
 
     # El rank 0 lee el archivo; los demás empiezan sin partículas.
     if rank == 0:
@@ -254,20 +262,21 @@ def main():
     n = comm.bcast(pos.shape[0], root=0)        # Bcast: colectiva; todos esperan al rank 0
     ids = np.arange(pos.shape[0])               # en el rank 0: 0..N-1 (índice en el archivo)
     if rank == 0:
-        print(f"N = {n}, P = {n_procs}, pasos = {args.steps}, dt = {args.dt}, theta = {args.theta}, "
+        print(f"N = {n}, P = {n_procs}, partición = {args.partition}, pasos = {args.steps}, dt = {args.dt}, theta = {args.theta}, "
               f"eps = {args.eps}")
 
     # Reparto inicial: es una migración desde el rank 0 con costo 1 (por número de partículas). No se mide.
     cost = np.ones(pos.shape[0])
-    pos, vel, mass, ids, cost, _, _ = redistribute(pos, vel, mass, ids, cost, comm,
+    pos, vel, mass, ids, cost, _, _ = redistribute(pos, vel, mass, ids, cost, args.partition, comm,
                                                    dict.fromkeys(PHASES, 0.0))
-    warm_up(pos, vel, mass, ids, cost, args.theta, args.eps, comm)
+    warm_up(pos, vel, mass, ids, cost, args.partition, args.theta, args.eps, comm)
     comm.Barrier()                              # todos empiezan a medir juntos
     times = dict.fromkeys(PHASES, 0.0)
     start_total = time.perf_counter()
 
     # Paso 0: fuerzas iniciales (KDK necesita la aceleración antes del primer kick).
-    pos, vel, mass, ids, acc, cost = forces(pos, vel, mass, ids, cost, args.theta, args.eps, comm, times)
+    pos, vel, mass, ids, acc, cost = forces(pos, vel, mass, ids, cost, args.partition,
+                                            args.theta, args.eps, comm, times)
     if args.dump_forces:
         write_forces(args.dump_forces, acc, ids, comm)
     energy_rows = []
@@ -281,7 +290,8 @@ def main():
         kick(vel, acc, half_dt)                 # medio paso de velocidad con las fuerzas viejas
         drift(pos, vel, args.dt)                # paso completo de posición
         add_time(times, "integracion", t)
-        pos, vel, mass, ids, acc, cost = forces(pos, vel, mass, ids, cost, args.theta, args.eps, comm, times)
+        pos, vel, mass, ids, acc, cost = forces(pos, vel, mass, ids, cost, args.partition,
+                                                args.theta, args.eps, comm, times)
         t = time.perf_counter()
         kick(vel, acc, half_dt)                 # medio paso con las fuerzas nuevas (mismo orden que vel)
         add_time(times, "integracion", t)
@@ -301,4 +311,12 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    # Si un proceso lanza una excepción y termina, los demás se quedan esperando para siempre en la
+    # siguiente colectiva (deadlock: el programa se cuelga sin mostrar nada). Abort termina a TODOS los
+    # procesos, así el error se ve y mpirun sale con código distinto de 0.
+    try:
+        main()
+    except Exception:
+        traceback.print_exc()
+        sys.stdout.flush()
+        MPI.COMM_WORLD.Abort(1)
