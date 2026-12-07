@@ -64,6 +64,9 @@ def read_input(path):
 
 PHASES = ["ordenamiento", "arbol", "recorrido", "integracion", "comunicacion"]
 
+MAX_N_ENERGY = 5000     # PUNTO DE MODIFICACIÓN: tope de N para --energy-log (U es O(N²)). Mismo valor
+                        # que BH_MAX_N_ENERGY en core_c/common.h y que el --n 5000 de verify.py.
+
 
 def add_time(times, phase, start):
     """Suma a times[phase] los segundos desde start. Devuelve el instante actual (inicio de la siguiente fase)."""
@@ -262,8 +265,15 @@ def main():
     n = comm.bcast(pos.shape[0], root=0)        # Bcast: colectiva; todos esperan al rank 0
     ids = np.arange(pos.shape[0])               # en el rank 0: 0..N-1 (índice en el archivo)
     if rank == 0:
-        print(f"N = {n}, P = {n_procs}, partición = {args.partition}, pasos = {args.steps}, dt = {args.dt}, theta = {args.theta}, "
-              f"eps = {args.eps}")
+        print(f"N = {n}, P = {n_procs}, partición = {args.partition}, pasos = {args.steps}, "
+              f"dt = {args.dt}, theta = {args.theta}, eps = {args.eps}")
+
+    # Con N grande no se reporta energía: U es O(N²). La condición usa n, que todos recibieron en el
+    # bcast, así que todos los procesos dejan de llamar a energy_row a la vez (sin deadlock).
+    if args.energy_log and n > MAX_N_ENERGY:
+        if rank == 0:
+            print(f"Aviso: N = {n} > {MAX_N_ENERGY}; no se calcula U ni se escribe {args.energy_log}")
+        args.energy_log = None
 
     # Reparto inicial: es una migración desde el rank 0 con costo 1 (por número de partículas). No se mide.
     cost = np.ones(pos.shape[0])
