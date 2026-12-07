@@ -264,6 +264,35 @@ que todo soporta procesos sin partículas.
    - Descartado: lanzar con `python -m mpi4py` (hace lo mismo, pero hay que acordarse de escribirlo y
      habría que cambiar `verify.py`, que es de A).
 
+### 2026-12-07 — Prueba con N = 200.000 y tope de energía
+
+1. **N = 200.000 funciona** con las dos particiones y P = 1, 4 y 8 (3 pasos, proceso más lento):
+
+   | Caso                 | Total  | Ordenamiento | Recorrido | Comunicación | Memoria máx. por proceso |
+   |----------------------|--------|--------------|-----------|--------------|--------------------------|
+   | uniforme P=1         | 6,01 s | 0,11 s       | 5,61 s    | 0,20 s       | 283 MB                   |
+   | uniforme P=4 Morton  | 2,46 s | 0,08 s       | 2,05 s    | 0,39 s       | 279 MB                   |
+   | uniforme P=4 ORB     | 2,54 s | 0,42 s       | 1,79 s    | 0,36 s       | 255 MB                   |
+   | uniforme P=8 Morton  | 2,24 s | 0,15 s       | 1,25 s    | 0,90 s       | 273 MB                   |
+   | uniforme P=8 ORB     | 3,20 s | 1,03 s       | 1,61 s    | 0,76 s       | 247 MB                   |
+   | concentrada P=1      | 11,65 s| 0,17 s       | 11,14 s   | 0,23 s       | 284 MB                   |
+   | concentrada P=4 Morton | 5,18 s | 0,13 s     | 3,86 s    | 1,35 s       | 348 MB                   |
+   | concentrada P=4 ORB  | 4,98 s | 0,45 s       | 4,08 s    | 0,50 s       | 256 MB                   |
+   | concentrada P=8 Morton | 5,43 s | 0,22 s     | 3,30 s    | 2,92 s       | 322 MB                   |
+   | concentrada P=8 ORB  | 4,55 s | 0,91 s       | 3,12 s    | 0,63 s       | 247 MB                   |
+
+   - Desbalance de costo ≤ 1,011 en todos los casos.
+   - Un paso con P = 1 tarda ~2 s en uniforme y ~3,9 s en concentrada: 100 pasos son 3 a 7 minutos.
+   - **Con N grande, ORB gana en concentrada** (P = 8: 4,55 s contra 5,43 s). La comunicación de Morton
+     crece con el LET (2,92 s con P = 8) y pasa a dominar; con N = 20.000 empataban. En uniforme, Morton
+     sigue ganando con P = 8 porque el cálculo secuencial de ORB (1,03 s) crece con N.
+   - La memoria por proceso casi no baja con P: cada proceso junta los N códigos (o posiciones) para
+     calcular los cortes, y Numba y Python ocupan ~200 MB fijos.
+2. **Tope de energía** `MAX_N_ENERGY = 5000` (`PUNTO DE MODIFICACIÓN`), igual que `BH_MAX_N_ENERGY` en
+   OpenMP: con N mayor se avisa y no se escribe el CSV (U es O(N²); con N = 200.000 no terminaría). La
+   condición usa N, que todos recibieron en el `bcast`, así que todos los procesos dejan de llamar a las
+   colectivas de la energía a la vez. Descartado: escribir U = 0 o solo K (rompe el contrato step,K,U,E).
+
 ## Decisiones pendientes (proponer antes de programar)
 
 - Mejora del LET con varias cajas por proceso: menos urgente, ORB ya reduce el LET de concentrada del
