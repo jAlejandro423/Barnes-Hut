@@ -95,6 +95,7 @@ typedef struct {
     Vec3 *acc;
     int64_t *cost;
     int64_t *cost_prev;
+    int64_t *cost_tmp;
 } Sim;
 
 static void sim_alloc(Sim *sim, int64_t n)
@@ -115,9 +116,10 @@ static void sim_alloc(Sim *sim, int64_t n)
     sim->acc = (Vec3 *)malloc((size_t)n * sizeof(Vec3));
     sim->cost = (int64_t *)calloc((size_t)n, sizeof(int64_t));
     sim->cost_prev = (int64_t *)calloc((size_t)n, sizeof(int64_t));
+    sim->cost_tmp = (int64_t *)calloc((size_t)n, sizeof(int64_t));
     if (!sim->pos || !sim->vel || !sim->mass || !sim->orig || !sim->pos_tmp || !sim->vel_tmp ||
         !sim->mass_tmp || !sim->orig_tmp || !sim->perm || !sim->codes || !sim->codes_tmp ||
-        !sim->acc || !sim->cost || !sim->cost_prev) abort();
+        !sim->acc || !sim->cost || !sim->cost_prev || !sim->cost_tmp) abort();
     for (int64_t i = 0; i < n; i++) sim->orig[i] = i;
 }
 
@@ -138,6 +140,7 @@ static void sim_free(Sim *sim)
     free(sim->acc);
     free(sim->cost);
     free(sim->cost_prev);
+    free(sim->cost_tmp);
     memset(sim, 0, sizeof(*sim));
 }
 
@@ -165,12 +168,14 @@ static void sim_forces(Sim *sim, double theta, double eps, double times[4])
         sim->mass_tmp[i] = sim->mass[j];
         sim->orig_tmp[i] = sim->orig[j];
         sim->codes_tmp[i] = sim->codes[j];
+        sim->cost_tmp[i] = sim->cost_prev[j];
     }
     Vec3 *p = sim->pos; sim->pos = sim->pos_tmp; sim->pos_tmp = p;
     Vec3 *v = sim->vel; sim->vel = sim->vel_tmp; sim->vel_tmp = v;
     double *m = sim->mass; sim->mass = sim->mass_tmp; sim->mass_tmp = m;
     int64_t *o = sim->orig; sim->orig = sim->orig_tmp; sim->orig_tmp = o;
     uint64_t *c = sim->codes; sim->codes = sim->codes_tmp; sim->codes_tmp = c;
+    int64_t *w = sim->cost_prev; sim->cost_prev = sim->cost_tmp; sim->cost_tmp = w;
     t = add_time(times, F_ORDER, t);
 
     bh_tree_free(&sim->tree);
