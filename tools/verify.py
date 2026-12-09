@@ -73,8 +73,23 @@ def prepare_input(args):
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, f"{args.tipo}_{args.n}_{args.seed}.txt")
     pos, vel, mass = generate(args.tipo, args.n, args.seed)
-    save(path, pos, vel, mass)
+    # Se escribe en un temporal y se renombra: os.replace es atómico, así que otro verify que corra al
+    # mismo tiempo lee el archivo completo (viejo o nuevo, que son iguales), nunca uno a medio escribir.
+    tmp_path = f"{path}.{os.getpid()}.tmp"
+    save(tmp_path, pos, vel, mass)
+    os.replace(tmp_path, path)
     return path
+
+
+def output_name(args):
+    """Nombre de las salidas con la configuración, p. ej. omp_plummer_2000_t0.5_p4: dos verify con
+    configuraciones distintas (otra versión, otro θ, otro P...) pueden correr a la vez sin pisarse."""
+    version = args.version or "cmd"
+    if args.input:
+        data_name = os.path.splitext(os.path.basename(args.input))[0]
+    else:
+        data_name = f"{args.tipo}_{args.n}"
+    return f"{version}_{data_name}_t{args.theta:g}_p{args.workers}"
 
 
 def build_command(args, input_path, forces_path, energy_path):
@@ -168,7 +183,7 @@ def main():
         parser.error("hay que dar --version o --cmd")
 
     input_path = prepare_input(args)
-    name = args.version or "cmd"
+    name = output_name(args)
     out_folder = os.path.join(REPO, "data", "verify")
     os.makedirs(out_folder, exist_ok=True)
     forces_path = os.path.join(out_folder, f"fuerzas_{name}.txt")
