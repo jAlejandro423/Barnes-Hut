@@ -1,0 +1,82 @@
+# Ficha del integrante B — versión CUDA (recorrido y main)
+
+Decisiones de mi parte de CUDA, alternativas descartadas y por qué. C es el dueño principal de CUDA y
+anota las suyas en `C-cuda.md` (construcción del árbol en GPU); aquí va lo mío y lo que acordamos.
+
+## Reparto con C (2026-12-09)
+
+- **C:** `cuda/tree_gpu.cuh`, con códigos de Morton, ordenamiento, construcción del árbol, masa y centro
+  de masa en GPU. Prueba: los 9 arreglos `node_*` salen iguales a los de `core_c` con la misma entrada.
+- **B:** `cuda/device_tree.cuh` (interfaz), `cuda/traverse_gpu.cuh` (kernel de recorrido) y
+  `cuda/barnes_hut.cu` (CLI común, E/S, KDK, tiempos con `cudaEvent`), más el notebook, la integración
+  con `verify.py`/`bench.py` y `compute-sanitizer` del programa completo.
+- **Por qué así:** `traverse.py` es mío y el recorrido con `node_next` es casi una traducción. Además,
+  las modificaciones de CUDA que piden en la demo (asignar partículas a warps, θ) están en el recorrido.
+  A había propuesto la división núcleo/alrededor; la mantenemos con el recorrido de mi lado.
+- **Sin bloqueos:** al principio mi recorrido usa el árbol que construye `core_c` en CPU, copiado a la
+  GPU (son los mismos arreglos). Cuando esté la construcción de C, solo se reemplaza esa llamada.
+  Cada uno escribe archivos distintos: no hay conflictos de merge.
+- Ramas: `feat/cuda-recorrido` (B) y `feat/cuda-arbol` (C). Revisión: C revisa a B y A revisa a C.
+
+## Entorno local (2026-12-09)
+
+- **GPU: GeForce GTX 1650 (4 GB), Turing, sm_75**, la misma arquitectura que la T4 de Colab, con FP64 a
+  1/32 de FP32 en las dos. Lo que se compila y prueba aquí se comporta igual allá. Cambian el número de
+  núcleos y la memoria (T4: 40 SM y 16 GB; 1650: 14 SM y 4 GB).
+- **CUDA Toolkit 13.1** de los repositorios de Ubuntu 26.04: solo `cuda-nvcc-13-1`,
+  `cuda-sanitizer-13-1` y `cuda-cudart-dev-13-1`, que incluyen CCCL (Thrust/CUB). En WSL **no se
+  instala driver de Linux**: el driver es el de Windows.
+  - Descartado: el toolkit completo (109 paquetes, documentación y librerías que no usamos) y el
+    repositorio de NVIDIA (no hace falta en 26.04).
+  - Descartado: trabajar solo en Colab, porque cada prueba exige subir archivos y esperar la sesión.
+    Colab queda para la corrida final del notebook y las mediciones con N grande.
+- Se compila con `-arch=sm_75`, que sirve para las dos GPU.
+- `compute-sanitizer` en WSL necesita, en Windows y como administrador,
+  `reg add "HKLM\SOFTWARE\NVIDIA Corporation\GPUDebugger" /v EnableInterface /t REG_DWORD /d 1 /f`
+  y después `wsl --shutdown`. Probado: 0 errores en un programa correcto, y detecta una escritura fuera
+  de rango con archivo y línea si se compila con `-lineinfo`.
+- **TDR de Windows:** un kernel que dura más de 2 s lo mata el sistema operativo. Con FP64 y N = 200.000
+  en la 1650 (y mucho más con `compute-sanitizer`), el recorrido puede pasar ese límite. Por eso, en
+  local se prueba con N pequeño (2.000 a 5.000, lo que usa `verify.py`) y se mide N grande en Colab,
+  que no tiene ese límite.
+
+## Decisiones
+
+### 2026-12-09 — `cuda/device_tree.cuh`: interfaz entre construcción y recorrido
+
+1. **`DeviceTree` = los mismos 9 campos que `Tree` de `core_c`**, mismos nombres y tipos (`Vec3*`,
+   `double*`, `int64_t*`), con punteros a memoria de la GPU, más `n_nodes`. Quedan fuera `capacity` y
+   `node_level`, internos de la construcción en CPU.
+2. **Se pasa por valor a los kernels:** son 80 bytes de punteros que van a la memoria de parámetros
+   una vez por lanzamiento. Los datos no se copian.
+3. **Se mantienen `Vec3` (arreglo de structs) e `int64_t`, como en `core_c`.** El port queda casi
+   literal y la construcción de C en GPU llena exactamente la misma struct. Leer los nodos así no
+   cuesta mucho: con las partículas en orden de Morton, los hilos de un warp visitan casi los mismos
+   nodos a la vez, y la GPU sirve una misma dirección a todo el warp en una sola lectura.
+   - Descartado por ahora: separar x, y, z en tres arreglos (más ordenado para la memoria, pero aleja
+     el port de `core_c`). Se reconsidera si las mediciones lo justifican.
+4. **Memoria explícita (`cudaMalloc` + `cudaMemcpy`).**
+   - Descartado: memoria unificada (`cudaMallocManaged`). Es más simple, pero oculta las copias, y el
+     enunciado pide tiempos por fase.
+5. **`CUDA_CHECK` en cada llamada a la API**, y `CUDA_CHECK(cudaGetLastError())` después de cada
+   kernel: los errores de CUDA no se ven si no se consultan. Se probó provocando un error a propósito.
+6. **`extern "C"` alrededor de los includes de `core_c`:** `nvcc` compila los `.cu` como C++, que cambia
+   los nombres de las funciones al enlazar. Sin esto no encontraría las funciones compiladas como C.
+
+7. **`copy_to_device<T>` como plantilla:** una sola función (`cudaMalloc` + `cudaMemcpy`) para `Vec3`,
+   `double` e `int64_t`, en vez de 18 líneas casi iguales donde es fácil equivocarse de tamaño.
+   `cudaMemcpy` es síncrona: al regresar, los datos ya están en la GPU.
+8. **`tree_to_device` copia solo los `n` nodos usados, no `capacity`** (`core_c` reserva `2n + 64`).
+9. **`tree_free_device` deja la struct en cero** (punteros `NULL`): como `cudaFree(NULL)` no hace nada,
+   liberar dos veces por error no rompe el programa.
+10. Las funciones del `.cuh` son `static`: el encabezado se puede incluir en varios archivos sin que el
+    enlazador encuentre dos definiciones.
+
+**Comprobado** (plummer, N = 5000, 7428 nodos, árbol de `core_c` en CPU): los 9 arreglos son idénticos
+byte a byte tras copiarlos a la GPU y traerlos de vuelta. Un kernel lee la masa de la raíz (1) y la suma
+de las hojas (0,999999999999923; la diferencia es el orden de la suma en punto flotante, no un error).
+`tree_free_device` dos veces no falla. `compute-sanitizer --leak-check full` da 0 errores.
+
+## Pendiente
+
+- Kernel de recorrido, `barnes_hut.cu`, `verify.py`, `cudaEvent`, `compute-sanitizer` y el notebook.
