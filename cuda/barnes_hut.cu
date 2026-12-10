@@ -1,6 +1,6 @@
 /* Barnes-Hut, versión CUDA.
  *
- * Etapa 1: ordenamiento por Morton en CPU; árbol y masa/centro de masa en GPU (tree_gpu.cuh);
+ * Etapa 2: ordenamiento por Morton en CPU; árbol y masa/centro de masa en GPU (tree_gpu.cuh);
  * recorrido en GPU (traverse_gpu.cuh); KDK en CPU. pos/mass se copian a GPU por paso.
  * (Antes el árbol se construía en core_c CPU y se copiaba; se reemplazó por build_tree_gpu.)
  */

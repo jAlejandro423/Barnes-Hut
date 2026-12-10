@@ -67,8 +67,8 @@ antes de decidir**: allí la CPU de Colab es más lenta y el resultado puede ser
 - Al comparar con la etapa 1: la fase `arbol` de la etapa 2 incluye la subida de pos/mass/códigos
   a la GPU (en la etapa 1 la construcción era en CPU y esas copias no estaban en ninguna fase);
   anotado también en el notebook desde el commit 9c88754.
-- `BRANCH` del notebook: queda en `feat/cuda-arbol` para poder clonar la rama durante la sesión
-  T4; cambiarlo a `main` en el último commit justo antes del merge.
+- `BRANCH` del notebook: ya quedó en `main` (último commit antes del merge). La sesión T4 se corre
+  con `feat/cuda-arbol` cambiando ese valor a mano (está marcado como `PUNTO DE MODIFICACIÓN`).
 - Repetir el experimento de warps de B en la T4 con N = 200.000.
 
 ## Preguntas probables en la sustentación
