@@ -105,6 +105,46 @@ concentrada con N = 5000; dos_cumulos con N = 3001; θ = 0,5 y 0): costo igual e
 partículas (la GPU recorre exactamente los mismos nodos). `compute-sanitizer`: memcheck con
 `--leak-check full`, racecheck e initcheck, todos con 0 errores.
 
+### 2026-12-09 — `cuda/barnes_hut.cu` y `cuda/Makefile` (etapa 1: la CPU dirige)
+
+1. **Dos etapas.** Etapa 1 (esta): las partículas viven en la CPU. En cada paso, `core_c` ordena y
+   construye el árbol, se copian el árbol, `pos` y `mass` a la GPU, el kernel calcula las aceleraciones,
+   se traen `acc` y `cost`, y el KDK se hace en la CPU. Etapa 2 (con el árbol de C): todo en la GPU y
+   las partículas no salen de ella entre pasos.
+   - Descartado hacer ya la etapa 2: con el árbol en CPU habría que traer `pos` en cada paso de todos modos.
+2. **Funciones del host adaptadas de `c_omp/main.c`** (CLI con `getopt_long`, permutación y `orig` para
+   `--dump-forces`, energía con `BH_MAX_N_ENERGY`, `write_timing`).
+   - Descartado: refactorizar `c_omp` para compartir código, porque toca el código de C sin necesidad.
+3. **Arreglos de GPU de partícula (`d_pos`, `d_mass`, `d_acc`, `d_cost`) reservados una vez**, porque N
+   no cambia. El árbol de GPU se copia y se libera en cada paso, porque su número de nodos cambia.
+4. **Tiempos:** `ordenamiento`, `arbol` e `integracion` con reloj de pared (CPU); `recorrido` con
+   `cudaEvent`, que **incluye las copias CPU ↔ GPU** en la etapa 1. Un paso de calentamiento sin medir
+   (la primera llamada a un kernel carga el módulo). En `--timing`, P = 1 (una GPU).
+5. **Makefile:** `core_c/*.c` con `gcc`, `barnes_hut.cu` con `nvcc -arch=sm_75 -lineinfo`, enlazado con
+   `-fopenmp` (`core_c/traverse.o` contiene la versión OpenMP). Sale `cuda/bh`, que es lo que espera
+   `verify.py`. El mismo Makefile sirve en Colab.
+
+**Comprobado:**
+- `verify.py` (N = 2000, 100 pasos): PASA en uniforme (θ = 0,5 y 0), plummer y dos_cumulos.
+  **Concentrada FALLA en la energía igual que OpenMP y MPI**: la misma deriva, 6,03 en el paso 1, en las
+  tres versiones. Es físico (ver `B-mpi.md`, 2026-11-26), no de CUDA; las fuerzas pasan.
+- `--dump-forces` contra OpenMP, en el orden original: error relativo máximo 1,7e-15 (FMA).
+- `compute-sanitizer` del programa completo (5 pasos con energía y timing): memcheck con
+  `--leak-check full`, racecheck, initcheck y synccheck, todos con 0 errores.
+- Escala y TDR (plummer, 10 pasos, GTX 1650):
+
+  | N | total | recorrido (con copias) | árbol (CPU) | ordenamiento (CPU) |
+  |---|---|---|---|---|
+  | 20.000 | 0,79 s | 0,49 s | 0,22 s | 0,03 s |
+  | 50.000 | 1,66 s | 1,21 s | 0,31 s | 0,09 s |
+  | 100.000 | 2,82 s | 2,39 s | 0,20 s | 0,18 s |
+  | 200.000 | 5,64 s | 4,57 s | 0,63 s | 0,37 s |
+
+  Con N = 200.000, el recorrido dura ~0,46 s por paso, por debajo del límite de 2 s del TDR. Como
+  referencia, OpenMP con N = 200.000: recorrido de 29,4 s con 1 hilo y 8,3 s con 8 hilos. La GPU, aún con
+  copias y en FP64, recorre ~1,8 veces más rápido que 8 hilos de CPU.
+
 ## Pendiente
 
-- `barnes_hut.cu`, `verify.py`, `cudaEvent`, `compute-sanitizer` y el notebook.
+- Etapa 2 cuando esté `tree_gpu.cuh` de C: árbol en GPU, KDK en kernels, `cudaEvent` en todas las fases.
+- Notebook de Colab (`cuda/barnes_hut_colab.ipynb`) con la sesión probada en la T4, y mediciones con `bench.py`.
