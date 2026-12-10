@@ -200,8 +200,9 @@ static void sort_particles(Sim *sim, Vec3 *origin, double *size)
 
 /* Un cálculo de fuerzas: deja en sim->acc y sim->cost la aceleración y las interacciones de cada
  * partícula, en el orden de Morton de este paso. times[fase] acumula los segundos de cada fase.
- * Ordenamiento en CPU (core_c). Árbol+masa/CM y recorrido en GPU. "recorrido" se mide con cudaEvent
- * e incluye copias CPU <-> GPU de pos/mass/acc/cost (el árbol ya queda en GPU). */
+ * Ordenamiento en CPU (core_c). "arbol" (cudaEvent) incluye subir pos/mass/códigos y construir el
+ * árbol + masa/CM en GPU; "recorrido" (cudaEvent) es el kernel y las copias acc/cost de vuelta.
+ * cudaFree del árbol no se mide. */
 static void sim_forces(Sim *sim, double theta, double eps, double times[4])
 {
     int64_t n = sim->n;
@@ -211,14 +212,12 @@ static void sim_forces(Sim *sim, double theta, double eps, double times[4])
     sort_particles(sim, &origin, &size);
     t = add_time(times, F_ORDER, t);
 
-    /* Subir pos/mass ordenados (el recorrido y la masa/CM los leen en GPU). */
+    /* Fase "arbol" (cudaEvent): subir pos/mass/códigos, construir el árbol y masa/CM. */
+    CUDA_CHECK(cudaEventRecord(sim->ev_start));
     CUDA_CHECK(cudaMemcpy(sim->d_pos, sim->pos, (size_t)n * sizeof(Vec3), cudaMemcpyHostToDevice));
     CUDA_CHECK(cudaMemcpy(sim->d_mass, sim->mass, (size_t)n * sizeof(double), cudaMemcpyHostToDevice));
-
-    /* Copiar códigos Morton ordenados a GPU (entrada de build_tree_gpu). */
     CUDA_CHECK(cudaMemcpy(sim->d_codes, sim->codes, (size_t)n * sizeof(uint64_t), cudaMemcpyHostToDevice));
 
-    CUDA_CHECK(cudaEventRecord(sim->ev_start));
     DeviceTree d_tree = {};
     TreeLevels levels = {};
     build_tree_gpu(sim->d_codes, n, origin, size, &d_tree, &levels);
