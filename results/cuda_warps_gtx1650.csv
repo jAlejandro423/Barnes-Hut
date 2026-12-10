@@ -1,0 +1,16 @@
+gpu,entrada,N,theta,asignacion,kernel_ms,eficiencia_warp
+NVIDIA GeForce GTX 1650,plummer_100k.txt,100000,0.5,morton,208.7281,0.9361
+NVIDIA GeForce GTX 1650,plummer_100k.txt,100000,0.5,intercalada,267.7356,0.7743
+NVIDIA GeForce GTX 1650,plummer_100k.txt,100000,0.5,aleatoria,267.2606,0.7748
+NVIDIA GeForce GTX 1650,concentrada_100k.txt,100000,0.5,morton,215.9023,0.9376
+NVIDIA GeForce GTX 1650,concentrada_100k.txt,100000,0.5,intercalada,278.7704,0.7914
+NVIDIA GeForce GTX 1650,concentrada_100k.txt,100000,0.5,aleatoria,278.0195,0.7924
+NVIDIA GeForce GTX 1650,uniforme_100k.txt,100000,0.5,morton,92.6085,0.8774
+NVIDIA GeForce GTX 1650,uniforme_100k.txt,100000,0.5,intercalada,111.0467,0.7506
+NVIDIA GeForce GTX 1650,uniforme_100k.txt,100000,0.5,aleatoria,128.4477,0.7530
+NVIDIA GeForce GTX 1650,plummer_20k.txt,20000,0.5,morton,41.9964,0.8937
+NVIDIA GeForce GTX 1650,plummer_20k.txt,20000,0.5,intercalada,50.6694,0.7178
+NVIDIA GeForce GTX 1650,plummer_20k.txt,20000,0.5,aleatoria,51.1246,0.7185
+NVIDIA GeForce GTX 1650,plummer_20k.txt,20000,0,morton,317.7970,1.0000
+NVIDIA GeForce GTX 1650,plummer_20k.txt,20000,0,intercalada,318.0504,1.0000
+NVIDIA GeForce GTX 1650,plummer_20k.txt,20000,0,aleatoria,318.1225,1.0000
