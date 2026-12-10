@@ -164,9 +164,40 @@ partículas (la GPU recorre exactamente los mismos nodos). `compute-sanitizer`: 
 50k): compila, `verify.py` da los resultados esperados, `compute-sanitizer` da 0 errores en las 4
 herramientas, y `bench.py`, la tabla y la gráfica funcionan. Ya se ve que en concentrada con N = 20k
 el árbol en CPU pesa ~43 % del paso: la etapa 2 (árbol de C en GPU) lo va a reducir.
-**Falta correrlo en Colab** y guardar el `.ipynb` con las salidas (es lo que pide la entrega).
+### 2026-12-10 — Sesión de Colab en la T4 (etapa 1)
+
+Notebook corrido completo en Colab con `BRANCH = "main"` (`67ced32`, el merge del PR #14). El `.ipynb`
+con las salidas está en `cuda/barnes_hut_colab.ipynb`; los CSV y la gráfica, en `results/`
+(`bench_cuda_plummer.csv`, `bench_cuda_concentrada.csv`, `cuda_fases.png`).
+
+- **GPU:** Tesla T4 (sm_75, 15 GB), CUDA 13.0. Compila con el mismo `Makefile` sin cambios.
+- **`verify.py`:** mismos resultados que en la GTX 1650, número por número. PASA en uniforme
+  (θ = 0,5 y 0), plummer y dos_cumulos; concentrada falla la energía como en todas las versiones.
+- **`compute-sanitizer`:** memcheck (`--leak-check full`), racecheck, initcheck y synccheck, 0 errores.
+- **Tiempos por paso** (mediana de 3 repeticiones de 10 pasos):
+
+  | N | plummer | concentrada | ordenamiento + árbol (CPU), plummer | ídem, concentrada |
+  |---|---|---|---|---|
+  | 20.000 | 0,030 s | 0,021 s | 27 % | 40 % |
+  | 50.000 | 0,077 s | 0,060 s | 25 % | 39 % |
+  | 100.000 | 0,144 s | 0,125 s | 28 % | 39 % |
+  | 200.000 | 0,281 s | 0,248 s | 29 % | 41 % |
+
+**Lectura para el informe:**
+1. **La T4 es ~2 veces más rápida que la GTX 1650** (plummer, N = 200.000: 0,28 s contra 0,56 s por
+   paso), en línea con sus SM (40 contra 14) y con FP64 a 1/32 en las dos.
+2. **El tiempo crece casi lineal con N** (0,030 → 0,281 s de 20k a 200k, ×9,4 para ×10 en N): el
+   recorrido es O(N log N). Explicación probable, no medida: con N pequeño la GPU no se llena (20.000
+   hilos para 40 SM con hasta 1024 hilos cada uno), así que N grande se aprovecha mejor y compensa
+   el factor log N.
+3. **Amdahl:** el ordenamiento y el árbol corren secuenciales en la CPU de Colab (2 núcleos virtuales,
+   lenta) y ya son 25–29 % del paso en plummer y ~40 % en concentrada. Aunque el recorrido fuera
+   instantáneo, el paso no bajaría de esa fracción. La etapa 2 (árbol de C en GPU) ataca justo eso.
+4. Concentrada es más rápida que plummer en el recorrido (0,145 contra 0,193 s por paso con
+   N = 200.000), pero su ordenamiento tarda más (0,061 contra 0,047 s). La causa no está medida
+   todavía: hay que separar códigos de Morton, ordenamiento y permutación antes de explicarla.
 
 ## Pendiente
 
 - Etapa 2 cuando esté `tree_gpu.cuh` de C: árbol en GPU, KDK en kernels, `cudaEvent` en todas las fases.
-- Correr el notebook en Colab (T4) y subir el `.ipynb` con salidas, los CSV y la gráfica a `results/`.
+  Volver a correr el notebook en la T4 y comparar la gráfica con la de la etapa 1.
