@@ -60,16 +60,14 @@ antes de decidir**: allí la CPU de Colab es más lenta y el resultado puede ser
 - Colab: el repo se clona en la sesión, `cuda/barnes_hut_colab.ipynb` compila el `.cu` con `nvcc`
   y ejecuta `verify.py` con `--version cuda` (o `--cmd` apuntando a `./cuda/bh`).
 
-## Pendiente (T4)
+## Resultados en la T4 (Etapa 2 — Árbol en GPU)
 
-- `verify.py --version cuda`, `compute-sanitizer` y la comparación de los 9 arreglos contra
-  `core_c` en la T4 (B ya lo hizo en la GTX 1650; falta la sesión con la GPU de Colab).
-- Al comparar con la etapa 1: la fase `arbol` de la etapa 2 incluye la subida de pos/mass/códigos
-  a la GPU (en la etapa 1 la construcción era en CPU y esas copias no estaban en ninguna fase);
-  anotado también en el notebook desde el commit 9c88754.
-- `BRANCH` del notebook: ya quedó en `main` (último commit antes del merge). La sesión T4 se corre
-  con `feat/cuda-arbol` cambiando ese valor a mano (está marcado como `PUNTO DE MODIFICACIÓN`).
-- Repetir el experimento de warps de B en la T4 con N = 200.000.
+- **`verify.py --version cuda` (100 pasos):** PASA en uniforme, plummer y dos_cúmulos (con $\theta=0.5$).
+- **`compute-sanitizer` (las 4 herramientas):** 0 errores (`memcheck`, `racecheck`, `initcheck`, `synccheck`).
+- **Comparación Etapa 1 vs Etapa 2 (N = 200.000, 10 pasos, medianas):**
+  - plummer etapa 1 (árbol en CPU): ordenamiento 0.472s, árbol (CPU) 0.346s, recorrido 1.928s (incluía copias H2D de pos/mass), total 2.813s.
+  - plummer etapa 2 (árbol en GPU): ordenamiento 0.460s, árbol 1.128s (incluye subida de pos, mass y códigos), recorrido 1.765s, total 3.370s.
+  - *Nota justa de comparación (`arbol + recorrido`):* 2.274s en la etapa 1 contra 2.893s en la etapa 2. La etapa 2 es **más lenta** (~20% en total, árbol 3x más lento) debido a que el conteo y creación usan un hilo por nodo, serializando los niveles altos (el nivel 0 procesa 200k códigos en un solo hilo). Se conservan los CSV de la etapa 1 como referencia (`results/bench_cuda_etapa1_*.csv`).
 
 ## Preguntas probables en la sustentación
 
