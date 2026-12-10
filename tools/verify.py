@@ -27,6 +27,7 @@ Ojo con la energía en distribuciones muy densas (concentrada): si dt es mayor q
 sqrt(R³ / M) de la región densa, la energía no se conserva ni con fuerzas exactas. Eso no es un bug.
 """
 import argparse
+import hashlib
 import os
 import shlex
 import subprocess
@@ -82,13 +83,17 @@ def prepare_input(args):
 
 
 def output_name(args):
-    """Nombre de las salidas con la configuración, p. ej. omp_plummer_2000_t0.5_p4: dos verify con
-    configuraciones distintas (otra versión, otro θ, otro P...) pueden correr a la vez sin pisarse."""
+    """Nombre de las salidas con la configuración, p. ej. omp_plummer_2000_s42_t0.5_p4: dos verify con
+    configuraciones distintas (otra versión, otro θ, otro P, otra semilla...) pueden correr a la vez sin
+    pisarse. Con --cmd se agregan 6 caracteres de un hash del comando: así "mpi/main.py --partition
+    morton" y "... --partition orb" con el mismo P tampoco se pisan."""
     version = args.version or "cmd"
+    if args.cmd:
+        version += "_" + hashlib.sha1(args.cmd.encode()).hexdigest()[:6]
     if args.input:
         data_name = os.path.splitext(os.path.basename(args.input))[0]
     else:
-        data_name = f"{args.tipo}_{args.n}"
+        data_name = f"{args.tipo}_{args.n}_s{args.seed}"
     return f"{version}_{data_name}_t{args.theta:g}_p{args.workers}"
 
 
