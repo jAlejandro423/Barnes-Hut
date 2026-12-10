@@ -247,8 +247,43 @@ bit a bit con las tres asignaciones, y `compute-sanitizer` da 0 errores:
 (`traverse_gpu.cuh`); el resultado no cambia (verificar con `--dump-forces`) y el tiempo de `recorrido`
 sube ~20–40 %.
 
+### 2026-12-10 — Decisión: árbol en la CPU por defecto (`--arbol cpu|gpu`)
+
+**Decisión del grupo:** se entrega el árbol construido en la CPU con `core_c`; el árbol en GPU de C
+(`tree_gpu.cuh`, PR #16) queda como `--arbol gpu` (`PUNTO DE MODIFICACIÓN` en `parse_args`).
+**Dato que la justifica:** en la T4, el paso con el árbol en GPU es 18–32 % más lento (plummer 200k:
+0,272 contra 0,337 s). Su fase `arbol` es ~3× más lenta (0,036 contra 0,113 s) porque los kernels usan un
+hilo por nodo y los niveles altos quedan en serie (el nivel 0 recorre los N códigos en un hilo).
+
+- **Diseño:** una opción del CLI y no un `#define`, para medir los dos modos con `bench.py --variant` y
+  verificarlos con `verify.py --cmd` sin recompilar. `sim_forces` llama a `tree_on_cpu` o `tree_on_gpu`;
+  las dos dejan listo un `DeviceTree` y abierto el evento de `recorrido`.
+- **Fases:** cada modo mide como su versión original. Con `cpu`, `recorrido` incluye subir árbol, pos y
+  mass (como la etapa 1); con `gpu`, esas copias están en `arbol`. Por eso se comparan por el **total**.
+- **Pruebas:** `--arbol cpu` da fuerzas idénticas bit a bit a la etapa 1 (`3402dbf^1`). En la T4 y en la
+  GTX 1650, `verify.py` (100 pasos) PASA en los dos modos en uniforme (θ = 0,5 y 0), plummer y
+  dos_cumulos (concentrada falla solo la energía), y `compute-sanitizer` da 0 errores con las 4
+  herramientas en los dos modos.
+- **Notebook:** verifica y pasa el sanitizer en los dos modos, y `bench.py` los mide como variantes
+  alternadas en cada repetición (misma GPU, misma CPU de Colab). `results/bench_cuda_<tipo>.csv` trae los
+  dos (columna `variante`); la gráfica `cuda_fases.png` muestra solo `--arbol cpu`. Se borraron
+  `bench_cuda_etapa1_*.csv`: los reemplaza esta medición. La tabla de la sesión de la etapa 1 (arriba)
+  queda como historia; sus CSV están en el commit `899a708`.
+
+**Total por paso en la T4** (mediana de 3 repeticiones de 10 pasos):
+
+| N | plummer cpu | plummer gpu | gpu / cpu | concentrada cpu | concentrada gpu | gpu / cpu |
+|---|---|---|---|---|---|---|
+| 20.000 | 0,041 s | 0,054 s | 1,31 | 0,029 s | 0,037 s | 1,29 |
+| 50.000 | 0,079 s | 0,094 s | 1,18 | 0,059 s | 0,075 s | 1,28 |
+| 100.000 | 0,145 s | 0,178 s | 1,23 | 0,120 s | 0,146 s | 1,22 |
+| 200.000 | 0,272 s | 0,337 s | 1,24 | 0,243 s | 0,321 s | 1,32 |
+
+Con N = 20.000 hay ruido de la CPU de Colab: plummer cpu dio 0,041 s contra 0,030 s en la sesión de la
+etapa 1 con el mismo código (fase `arbol` 0,012 s, más que con N = 50.000).
+
 ## Pendiente
 
-- Etapa 2 cuando esté `tree_gpu.cuh` de C: árbol en GPU, KDK en kernels, `cudaEvent` en todas las fases.
-  Volver a correr el notebook en la T4 y comparar la gráfica con la de la etapa 1.
-- Repetir el experimento de warps en la T4 (N = 200.000).
+- Etapa 2 (partículas en la GPU, KDK en kernels): no se hace por ahora. El enunciado no la exige y, con
+  el ordenamiento todavía en la CPU, igual habría que bajar las posiciones en cada paso.
+- Repetir el experimento de warps en la T4 (N = 200.000): acordar con C quién lo hace.
