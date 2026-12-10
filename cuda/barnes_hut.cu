@@ -1,8 +1,8 @@
-/* Barnes-Hut, versión CUDA (etapa 1: la CPU dirige).
+/* Barnes-Hut, versión CUDA.
  *
- * En cada paso, core_c ordena por Morton y construye el árbol en la CPU; se copian a la GPU el árbol,
- * pos y mass; el kernel de traverse_gpu.cuh calcula las aceleraciones (un hilo por partícula) y se
- * traen de vuelta; el KDK se hace en la CPU. Etapa 2 (con la construcción en GPU de C): todo en la GPU.
+ * Etapa 2: ordenamiento por Morton en CPU; árbol y masa/centro de masa en GPU (tree_gpu.cuh);
+ * recorrido en GPU (traverse_gpu.cuh); KDK en CPU. pos/mass se copian a GPU por paso.
+ * (Antes el árbol se construía en core_c CPU y se copiaba; se reemplazó por build_tree_gpu.)
  */
 #include <getopt.h>
 #include <cstdio>
@@ -12,6 +12,7 @@
 
 #include "device_tree.cuh"
 #include "traverse_gpu.cuh"
+#include "tree_gpu.cuh"
 
 extern "C" {
 #include "../core_c/integrate.h"
@@ -95,10 +96,10 @@ typedef struct {
     double *mass_tmp;
     int64_t *orig_tmp, *perm;
     uint64_t *codes, *codes_tmp;
-    Tree tree;                      /* árbol en la CPU (core_c) */
     Vec3 *d_pos, *d_acc;            /* GPU */
     double *d_mass;
     int64_t *d_cost;
+    uint64_t *d_codes;              /* GPU: códigos Morton (construcción árbol) */
     cudaEvent_t ev_start, ev_stop;  /* para medir en la GPU (cudaEvent), creados una vez */
 } Sim;
 
@@ -135,13 +136,13 @@ static void sim_alloc(Sim *sim, int64_t n)
     CUDA_CHECK(cudaMalloc((void **)&sim->d_acc, nv));
     CUDA_CHECK(cudaMalloc((void **)&sim->d_mass, nd));
     CUDA_CHECK(cudaMalloc((void **)&sim->d_cost, ni));
+    CUDA_CHECK(cudaMalloc((void **)&sim->d_codes, (size_t)n * sizeof(uint64_t)));
     CUDA_CHECK(cudaEventCreate(&sim->ev_start));
     CUDA_CHECK(cudaEventCreate(&sim->ev_stop));
 }
 
 static void sim_free(Sim *sim)
 {
-    bh_tree_free(&sim->tree);
     free(sim->pos); free(sim->vel); free(sim->acc); free(sim->mass); free(sim->orig); free(sim->cost);
     free(sim->pos_tmp); free(sim->vel_tmp); free(sim->mass_tmp); free(sim->orig_tmp); free(sim->perm);
     free(sim->codes); free(sim->codes_tmp);
@@ -149,6 +150,7 @@ static void sim_free(Sim *sim)
     CUDA_CHECK(cudaFree(sim->d_acc));
     CUDA_CHECK(cudaFree(sim->d_mass));
     CUDA_CHECK(cudaFree(sim->d_cost));
+    CUDA_CHECK(cudaFree(sim->d_codes));
     CUDA_CHECK(cudaEventDestroy(sim->ev_start));
     CUDA_CHECK(cudaEventDestroy(sim->ev_stop));
     memset(sim, 0, sizeof(*sim));
@@ -198,8 +200,9 @@ static void sort_particles(Sim *sim, Vec3 *origin, double *size)
 
 /* Un cálculo de fuerzas: deja en sim->acc y sim->cost la aceleración y las interacciones de cada
  * partícula, en el orden de Morton de este paso. times[fase] acumula los segundos de cada fase.
- * Etapa 1: ordenamiento y árbol en la CPU (core_c); recorrido en la GPU. La fase "recorrido" se mide
- * con cudaEvent e incluye las copias CPU <-> GPU (árbol, pos, mass de ida; acc, cost de vuelta). */
+ * Ordenamiento en CPU (core_c). "arbol" (cudaEvent) incluye subir pos/mass/códigos y construir el
+ * árbol + masa/CM en GPU; "recorrido" (cudaEvent) es el kernel y las copias acc/cost de vuelta.
+ * cudaFree del árbol no se mide. */
 static void sim_forces(Sim *sim, double theta, double eps, double times[4])
 {
     int64_t n = sim->n;
@@ -209,27 +212,28 @@ static void sim_forces(Sim *sim, double theta, double eps, double times[4])
     sort_particles(sim, &origin, &size);
     t = add_time(times, F_ORDER, t);
 
-    bh_tree_free(&sim->tree);                       /* el del paso anterior */
-    if (bh_build_tree(sim->codes, n, origin, size, &sim->tree) != 0) {
-        fprintf(stderr, "No se pudo construir el árbol\n");
-        exit(1);
-    }
-    bh_compute_mass_com(&sim->tree, sim->pos, sim->mass);
-    add_time(times, F_TREE, t);
-
-    /* Los eventos se encolan en el mismo stream que las copias y el kernel: ev_stop se "cumple" solo
-     * cuando todo lo anterior terminó. cudaEventElapsedTime da el tiempo de la GPU entre los dos. */
+    /* Fase "arbol" (cudaEvent): subir pos/mass/códigos, construir el árbol y masa/CM. */
     CUDA_CHECK(cudaEventRecord(sim->ev_start));
-    DeviceTree d_tree;
-    tree_to_device(&sim->tree, &d_tree);
     CUDA_CHECK(cudaMemcpy(sim->d_pos, sim->pos, (size_t)n * sizeof(Vec3), cudaMemcpyHostToDevice));
     CUDA_CHECK(cudaMemcpy(sim->d_mass, sim->mass, (size_t)n * sizeof(double), cudaMemcpyHostToDevice));
+    CUDA_CHECK(cudaMemcpy(sim->d_codes, sim->codes, (size_t)n * sizeof(uint64_t), cudaMemcpyHostToDevice));
+
+    DeviceTree d_tree = {};
+    TreeLevels levels = {};
+    build_tree_gpu(sim->d_codes, n, origin, size, &d_tree, &levels);
+    compute_mass_com_gpu(&d_tree, sim->d_pos, sim->d_mass, &levels);
+    CUDA_CHECK(cudaEventRecord(sim->ev_stop));
+    CUDA_CHECK(cudaEventSynchronize(sim->ev_stop));
+    float ms = 0.0f;
+    CUDA_CHECK(cudaEventElapsedTime(&ms, sim->ev_start, sim->ev_stop));
+    times[F_TREE] += 1e-3 * ms;
+
+    CUDA_CHECK(cudaEventRecord(sim->ev_start));
     compute_accelerations_gpu(d_tree, sim->d_pos, sim->d_mass, n, theta, eps, sim->d_acc, sim->d_cost);
     CUDA_CHECK(cudaMemcpy(sim->acc, sim->d_acc, (size_t)n * sizeof(Vec3), cudaMemcpyDeviceToHost));
     CUDA_CHECK(cudaMemcpy(sim->cost, sim->d_cost, (size_t)n * sizeof(int64_t), cudaMemcpyDeviceToHost));
     CUDA_CHECK(cudaEventRecord(sim->ev_stop));
-    CUDA_CHECK(cudaEventSynchronize(sim->ev_stop));  /* la CPU espera a que la GPU llegue a ev_stop */
-    float ms = 0.0f;
+    CUDA_CHECK(cudaEventSynchronize(sim->ev_stop));
     CUDA_CHECK(cudaEventElapsedTime(&ms, sim->ev_start, sim->ev_stop));
     times[F_TRAVERSE] += 1e-3 * ms;
     tree_free_device(&d_tree);
