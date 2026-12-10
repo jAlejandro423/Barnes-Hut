@@ -31,3 +31,6 @@ data/*
 
 # Configuración local de Claude Code
 .claude/settings.local.json
+
+# Binario de CUDA
+cuda/bh

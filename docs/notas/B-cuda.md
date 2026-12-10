@@ -1,0 +1,172 @@
+# Ficha del integrante B — versión CUDA (recorrido y main)
+
+Decisiones de mi parte de CUDA, alternativas descartadas y por qué. C es el dueño principal de CUDA y
+anota las suyas en `C-cuda.md` (construcción del árbol en GPU); aquí va lo mío y lo que acordamos.
+
+## Reparto con C (2026-12-09)
+
+- **C:** `cuda/tree_gpu.cuh`, con códigos de Morton, ordenamiento, construcción del árbol, masa y centro
+  de masa en GPU. Prueba: los 9 arreglos `node_*` salen iguales a los de `core_c` con la misma entrada.
+- **B:** `cuda/device_tree.cuh` (interfaz), `cuda/traverse_gpu.cuh` (kernel de recorrido) y
+  `cuda/barnes_hut.cu` (CLI común, E/S, KDK, tiempos con `cudaEvent`), más el notebook, la integración
+  con `verify.py`/`bench.py` y `compute-sanitizer` del programa completo.
+- **Por qué así:** `traverse.py` es mío y el recorrido con `node_next` es casi una traducción. Además,
+  las modificaciones de CUDA que piden en la demo (asignar partículas a warps, θ) están en el recorrido.
+  A había propuesto la división núcleo/alrededor; la mantenemos con el recorrido de mi lado.
+- **Sin bloqueos:** al principio mi recorrido usa el árbol que construye `core_c` en CPU, copiado a la
+  GPU (son los mismos arreglos). Cuando esté la construcción de C, solo se reemplaza esa llamada.
+  Cada uno escribe archivos distintos: no hay conflictos de merge.
+- Ramas: `feat/cuda-recorrido` (B) y `feat/cuda-arbol` (C). Revisión: C revisa a B y A revisa a C.
+
+## Entorno local (2026-12-09)
+
+- **GPU: GeForce GTX 1650 (4 GB), Turing, sm_75**, la misma arquitectura que la T4 de Colab, con FP64 a
+  1/32 de FP32 en las dos. Lo que se compila y prueba aquí se comporta igual allá. Cambian el número de
+  núcleos y la memoria (T4: 40 SM y 16 GB; 1650: 14 SM y 4 GB).
+- **CUDA Toolkit 13.1** de los repositorios de Ubuntu 26.04: solo `cuda-nvcc-13-1`,
+  `cuda-sanitizer-13-1` y `cuda-cudart-dev-13-1`, que incluyen CCCL (Thrust/CUB). En WSL **no se
+  instala driver de Linux**: el driver es el de Windows.
+  - Descartado: el toolkit completo (109 paquetes, documentación y librerías que no usamos) y el
+    repositorio de NVIDIA (no hace falta en 26.04).
+  - Descartado: trabajar solo en Colab, porque cada prueba exige subir archivos y esperar la sesión.
+    Colab queda para la corrida final del notebook y las mediciones con N grande.
+- Se compila con `-arch=sm_75`, que sirve para las dos GPU.
+- `compute-sanitizer` en WSL necesita, en Windows y como administrador,
+  `reg add "HKLM\SOFTWARE\NVIDIA Corporation\GPUDebugger" /v EnableInterface /t REG_DWORD /d 1 /f`
+  y después `wsl --shutdown`. Probado: 0 errores en un programa correcto, y detecta una escritura fuera
+  de rango con archivo y línea si se compila con `-lineinfo`.
+- **TDR de Windows:** un kernel que dura más de 2 s lo mata el sistema operativo. Con FP64 y N = 200.000
+  en la 1650 (y mucho más con `compute-sanitizer`), el recorrido puede pasar ese límite. Por eso, en
+  local se prueba con N pequeño (2.000 a 5.000, lo que usa `verify.py`) y se mide N grande en Colab,
+  que no tiene ese límite.
+
+## Decisiones
+
+### 2026-12-09 — `cuda/device_tree.cuh`: interfaz entre construcción y recorrido
+
+1. **`DeviceTree` = los mismos 9 campos que `Tree` de `core_c`**, mismos nombres y tipos (`Vec3*`,
+   `double*`, `int64_t*`), con punteros a memoria de la GPU, más `n_nodes`. Quedan fuera `capacity` y
+   `node_level`, internos de la construcción en CPU.
+2. **Se pasa por valor a los kernels:** son 80 bytes de punteros que van a la memoria de parámetros
+   una vez por lanzamiento. Los datos no se copian.
+3. **Se mantienen `Vec3` (arreglo de structs) e `int64_t`, como en `core_c`.** El port queda casi
+   literal y la construcción de C en GPU llena exactamente la misma struct. Leer los nodos así no
+   cuesta mucho: con las partículas en orden de Morton, los hilos de un warp visitan casi los mismos
+   nodos a la vez, y la GPU sirve una misma dirección a todo el warp en una sola lectura.
+   - Descartado por ahora: separar x, y, z en tres arreglos (más ordenado para la memoria, pero aleja
+     el port de `core_c`). Se reconsidera si las mediciones lo justifican.
+4. **Memoria explícita (`cudaMalloc` + `cudaMemcpy`).**
+   - Descartado: memoria unificada (`cudaMallocManaged`). Es más simple, pero oculta las copias, y el
+     enunciado pide tiempos por fase.
+5. **`CUDA_CHECK` en cada llamada a la API**, y `CUDA_CHECK(cudaGetLastError())` después de cada
+   kernel: los errores de CUDA no se ven si no se consultan. Se probó provocando un error a propósito.
+6. **`extern "C"` alrededor de los includes de `core_c`:** `nvcc` compila los `.cu` como C++, que cambia
+   los nombres de las funciones al enlazar. Sin esto no encontraría las funciones compiladas como C.
+
+7. **`copy_to_device<T>` como plantilla:** una sola función (`cudaMalloc` + `cudaMemcpy`) para `Vec3`,
+   `double` e `int64_t`, en vez de 18 líneas casi iguales donde es fácil equivocarse de tamaño.
+   `cudaMemcpy` es síncrona: al regresar, los datos ya están en la GPU.
+8. **`tree_to_device` copia solo los `n` nodos usados, no `capacity`** (`core_c` reserva `2n + 64`).
+9. **`tree_free_device` deja la struct en cero** (punteros `NULL`): como `cudaFree(NULL)` no hace nada,
+   liberar dos veces por error no rompe el programa.
+10. Las funciones del `.cuh` son `static`: el encabezado se puede incluir en varios archivos sin que el
+    enlazador encuentre dos definiciones.
+
+**Comprobado** (plummer, N = 5000, 7428 nodos, árbol de `core_c` en CPU): los 9 arreglos son idénticos
+byte a byte tras copiarlos a la GPU y traerlos de vuelta. Un kernel lee la masa de la raíz (1) y la suma
+de las hojas (0,999999999999923; la diferencia es el orden de la suma en punto flotante, no un error).
+`tree_free_device` dos veces no falla. `compute-sanitizer --leak-check full` da 0 errores.
+
+### 2026-12-09 — `cuda/traverse_gpu.cuh`: kernel de recorrido
+
+1. **Un hilo por partícula, en orden de Morton.** Los 32 hilos de un warp son vecinas en el espacio:
+   recorren casi los mismos nodos y toman casi las mismas decisiones, y eso da poca divergencia.
+   La asignación hilo → partícula está en `particle_of_thread` (`PUNTO DE MODIFICACIÓN`; identidad por
+   defecto, con la variante intercalada en el comentario para la demo).
+   - Descartado: recorrido cooperativo por warp (pila compartida, los 32 hilos deciden juntos). Elimina
+     la divergencia, pero es mucho más difícil de explicar y modificar en la demo.
+   - Descartado por ahora: los primeros niveles del árbol en memoria compartida (optimización si las
+     mediciones muestran que la memoria es el cuello de botella).
+2. **Sin recursión, con `node_next`:** el mismo `while (node != -1)` de `bh_accel_one`. Sin pila, sin
+   memoria compartida y sin `__syncthreads()`: los hilos no comparten nada.
+3. **Sin condición de carrera:** cada hilo escribe solo `acc[i]` y `cost[i]` de su partícula. El
+   `if (t >= n) return` evita que los hilos sobrantes del último bloque escriban fuera del arreglo.
+4. **FP64**, como `core_c`. En la T4 y la 1650, FP64 es 1/32 de FP32, pero con FP32 no se cumple la
+   tolerancia de energía de `verify.py`.
+5. **`BLOCK_SIZE = 128`** (`PUNTO DE MODIFICACIÓN`, múltiplo de 32). El kernel usa 62 registros por
+   hilo (`-Xptxas -v`): en Turing caben 1024 hilos por SM, así que hay ocupación completa.
+6. **FMA activada (la opción por defecto de `nvcc`).** Con FMA, `a·b + c` es una sola instrucción con un
+   redondeo; la CPU redondea dos veces. Por eso solo ~10 % de las aceleraciones son idénticas bit a
+   bit, con un error relativo ≤ 3,2e-15. Con `--fmad=false` coinciden el 100 % bit a bit: eso prueba
+   que el port es exacto. Se deja FMA (más rápida y más precisa); `--fmad=false` queda para probar.
+
+**Comprobado** contra `bh_compute_accelerations` de `core_c`, con el mismo árbol (uniforme, plummer y
+concentrada con N = 5000; dos_cumulos con N = 3001; θ = 0,5 y 0): costo igual en el 100 % de las
+partículas (la GPU recorre exactamente los mismos nodos). `compute-sanitizer`: memcheck con
+`--leak-check full`, racecheck e initcheck, todos con 0 errores.
+
+### 2026-12-09 — `cuda/barnes_hut.cu` y `cuda/Makefile` (etapa 1: la CPU dirige)
+
+1. **Dos etapas.** Etapa 1 (esta): las partículas viven en la CPU. En cada paso, `core_c` ordena y
+   construye el árbol, se copian el árbol, `pos` y `mass` a la GPU, el kernel calcula las aceleraciones,
+   se traen `acc` y `cost`, y el KDK se hace en la CPU. Etapa 2 (con el árbol de C): todo en la GPU y
+   las partículas no salen de ella entre pasos.
+   - Descartado hacer ya la etapa 2: con el árbol en CPU habría que traer `pos` en cada paso de todos modos.
+2. **Funciones del host adaptadas de `c_omp/main.c`** (CLI con `getopt_long`, permutación y `orig` para
+   `--dump-forces`, energía con `BH_MAX_N_ENERGY`, `write_timing`).
+   - Descartado: refactorizar `c_omp` para compartir código, porque toca el código de C sin necesidad.
+3. **Arreglos de GPU de partícula (`d_pos`, `d_mass`, `d_acc`, `d_cost`) reservados una vez**, porque N
+   no cambia. El árbol de GPU se copia y se libera en cada paso, porque su número de nodos cambia.
+4. **Tiempos:** `ordenamiento`, `arbol` e `integracion` con reloj de pared (CPU); `recorrido` con
+   `cudaEvent`, que **incluye las copias CPU ↔ GPU** en la etapa 1. Un paso de calentamiento sin medir
+   (la primera llamada a un kernel carga el módulo). En `--timing`, P = 1 (una GPU).
+5. **Makefile:** `core_c/*.c` con `gcc`, `barnes_hut.cu` con `nvcc -arch=sm_75 -lineinfo`, enlazado con
+   `-fopenmp` (`core_c/traverse.o` contiene la versión OpenMP). Sale `cuda/bh`, que es lo que espera
+   `verify.py`. El mismo Makefile sirve en Colab.
+
+**Comprobado:**
+- `verify.py` (N = 2000, 100 pasos): PASA en uniforme (θ = 0,5 y 0), plummer y dos_cumulos.
+  **Concentrada FALLA en la energía igual que OpenMP y MPI**: la misma deriva, 6,03 en el paso 1, en las
+  tres versiones. Es físico (ver `B-mpi.md`, 2026-11-26), no de CUDA; las fuerzas pasan.
+- `--dump-forces` contra OpenMP, en el orden original: error relativo máximo 1,7e-15 (FMA).
+- `compute-sanitizer` del programa completo (5 pasos con energía y timing): memcheck con
+  `--leak-check full`, racecheck, initcheck y synccheck, todos con 0 errores.
+- Escala y TDR (plummer, 10 pasos, GTX 1650):
+
+  | N | total | recorrido (con copias) | árbol (CPU) | ordenamiento (CPU) |
+  |---|---|---|---|---|
+  | 20.000 | 0,79 s | 0,49 s | 0,22 s | 0,03 s |
+  | 50.000 | 1,66 s | 1,21 s | 0,31 s | 0,09 s |
+  | 100.000 | 2,82 s | 2,39 s | 0,20 s | 0,18 s |
+  | 200.000 | 5,64 s | 4,57 s | 0,63 s | 0,37 s |
+
+  Con N = 200.000, el recorrido dura ~0,46 s por paso, por debajo del límite de 2 s del TDR. Como
+  referencia, OpenMP con N = 200.000: recorrido de 29,4 s con 1 hilo y 8,3 s con 8 hilos. La GPU, aún con
+  copias y en FP64, recorre ~1,8 veces más rápido que 8 hilos de CPU.
+
+### 2026-12-09 — `cuda/barnes_hut_colab.ipynb`: notebook de entrega
+
+1. **El código llega con `git clone`** del repo (es público), con una variable `BRANCH`
+   (`PUNTO DE MODIFICACIÓN`): `feat/cuda-recorrido` mientras el PR #14 está abierto, `main` después.
+   - Descartado: Google Drive o subir un zip. Son más pasos y es fácil terminar con código viejo.
+2. **Se compila con el mismo `Makefile`**, detectando la arquitectura de la GPU asignada
+   (`nvidia-smi --query-gpu=compute_cap`), por si Colab no diera una T4.
+3. **Celdas en el orden en que se defiende:** GPU → `verify.py` (5 casos; concentrada se reporta, y
+   falla en la energía como en todas las versiones) → `compute-sanitizer` (memcheck, racecheck,
+   initcheck, synccheck) → `bench.py` (plummer y concentrada, N = 20k a 200k, 10 pasos, 3 repeticiones)
+   → tabla y gráfica del desglose por fase → descarga de los CSV y la gráfica.
+4. **Sin `pandas`:** no está en `requirements.txt`. Colab lo trae, pero la tabla se arma con `csv` y
+   `numpy` para no depender de algo fuera del proyecto y para poder probar el notebook en local.
+5. **Gráfica:** barras apiladas al 100 % con la fracción de cada fase por N y el tiempo por paso
+   arriba. Responde a la pregunta del informe: qué fase domina y cómo cambia con N.
+
+**Probado en local** (GTX 1650; todas las celdas menos `git clone` y la descarga de Colab, con N = 20k y
+50k): compila, `verify.py` da los resultados esperados, `compute-sanitizer` da 0 errores en las 4
+herramientas, y `bench.py`, la tabla y la gráfica funcionan. Ya se ve que en concentrada con N = 20k
+el árbol en CPU pesa ~43 % del paso: la etapa 2 (árbol de C en GPU) lo va a reducir.
+**Falta correrlo en Colab** y guardar el `.ipynb` con las salidas (es lo que pide la entrega).
+
+## Pendiente
+
+- Etapa 2 cuando esté `tree_gpu.cuh` de C: árbol en GPU, KDK en kernels, `cudaEvent` en todas las fases.
+- Correr el notebook en Colab (T4) y subir el `.ipynb` con salidas, los CSV y la gráfica a `results/`.
