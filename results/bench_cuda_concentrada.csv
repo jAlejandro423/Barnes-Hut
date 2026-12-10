@@ -1,61 +1,121 @@
 version,variante,tipo,N,P,rep,fase,segundos
-cuda,,concentrada,20000,1,0,ordenamiento,0.045955
-cuda,,concentrada,20000,1,0,arbol,0.121804
-cuda,,concentrada,20000,1,0,recorrido,0.110927
-cuda,,concentrada,20000,1,0,integracion,0.001547
-cuda,,concentrada,20000,1,0,total,0.280233
-cuda,,concentrada,20000,1,1,ordenamiento,0.047040
-cuda,,concentrada,20000,1,1,arbol,0.125094
-cuda,,concentrada,20000,1,1,recorrido,0.111131
-cuda,,concentrada,20000,1,1,integracion,0.001582
-cuda,,concentrada,20000,1,1,total,0.284847
-cuda,,concentrada,20000,1,2,ordenamiento,0.045193
-cuda,,concentrada,20000,1,2,arbol,0.121986
-cuda,,concentrada,20000,1,2,recorrido,0.111330
-cuda,,concentrada,20000,1,2,integracion,0.001531
-cuda,,concentrada,20000,1,2,total,0.280040
-cuda,,concentrada,50000,1,0,ordenamiento,0.282202
-cuda,,concentrada,50000,1,0,arbol,0.308762
-cuda,,concentrada,50000,1,0,recorrido,0.327392
-cuda,,concentrada,50000,1,0,integracion,0.107496
-cuda,,concentrada,50000,1,0,total,1.025852
-cuda,,concentrada,50000,1,1,ordenamiento,0.165423
-cuda,,concentrada,50000,1,1,arbol,0.300775
-cuda,,concentrada,50000,1,1,recorrido,0.328025
-cuda,,concentrada,50000,1,1,integracion,0.033295
-cuda,,concentrada,50000,1,1,total,0.827518
-cuda,,concentrada,50000,1,2,ordenamiento,0.121986
-cuda,,concentrada,50000,1,2,arbol,0.292325
-cuda,,concentrada,50000,1,2,recorrido,0.327456
-cuda,,concentrada,50000,1,2,integracion,0.007591
-cuda,,concentrada,50000,1,2,total,0.749358
-cuda,,concentrada,100000,1,0,ordenamiento,0.242139
-cuda,,concentrada,100000,1,0,arbol,0.561368
-cuda,,concentrada,100000,1,0,recorrido,0.630146
-cuda,,concentrada,100000,1,0,integracion,0.009003
-cuda,,concentrada,100000,1,0,total,1.442656
-cuda,,concentrada,100000,1,1,ordenamiento,0.248332
-cuda,,concentrada,100000,1,1,arbol,0.561103
-cuda,,concentrada,100000,1,1,recorrido,0.632403
-cuda,,concentrada,100000,1,1,integracion,0.009607
-cuda,,concentrada,100000,1,1,total,1.451445
-cuda,,concentrada,100000,1,2,ordenamiento,0.253143
-cuda,,concentrada,100000,1,2,arbol,0.562357
-cuda,,concentrada,100000,1,2,recorrido,0.631334
-cuda,,concentrada,100000,1,2,integracion,0.009512
-cuda,,concentrada,100000,1,2,total,1.456346
-cuda,,concentrada,200000,1,0,ordenamiento,0.757167
-cuda,,concentrada,200000,1,0,arbol,1.131486
-cuda,,concentrada,200000,1,0,recorrido,1.329973
-cuda,,concentrada,200000,1,0,integracion,0.071625
-cuda,,concentrada,200000,1,0,total,3.290251
-cuda,,concentrada,200000,1,1,ordenamiento,0.490045
-cuda,,concentrada,200000,1,1,arbol,1.117451
-cuda,,concentrada,200000,1,1,recorrido,1.334077
-cuda,,concentrada,200000,1,1,integracion,0.024691
-cuda,,concentrada,200000,1,1,total,2.966264
-cuda,,concentrada,200000,1,2,ordenamiento,0.495262
-cuda,,concentrada,200000,1,2,arbol,1.120860
-cuda,,concentrada,200000,1,2,recorrido,1.339764
-cuda,,concentrada,200000,1,2,integracion,0.020658
-cuda,,concentrada,200000,1,2,total,2.976544
+cuda,--arbol cpu,concentrada,20000,1,0,ordenamiento,0.051212
+cuda,--arbol cpu,concentrada,20000,1,0,arbol,0.033472
+cuda,--arbol cpu,concentrada,20000,1,0,recorrido,0.126594
+cuda,--arbol cpu,concentrada,20000,1,0,integracion,0.001347
+cuda,--arbol cpu,concentrada,20000,1,0,total,0.212625
+cuda,--arbol gpu,concentrada,20000,1,0,ordenamiento,0.072850
+cuda,--arbol gpu,concentrada,20000,1,0,arbol,0.139628
+cuda,--arbol gpu,concentrada,20000,1,0,recorrido,0.110742
+cuda,--arbol gpu,concentrada,20000,1,0,integracion,0.050838
+cuda,--arbol gpu,concentrada,20000,1,0,total,0.374058
+cuda,--arbol cpu,concentrada,20000,1,1,ordenamiento,0.108156
+cuda,--arbol cpu,concentrada,20000,1,1,arbol,0.460977
+cuda,--arbol cpu,concentrada,20000,1,1,recorrido,0.150729
+cuda,--arbol cpu,concentrada,20000,1,1,integracion,0.029049
+cuda,--arbol cpu,concentrada,20000,1,1,total,0.748911
+cuda,--arbol gpu,concentrada,20000,1,1,ordenamiento,0.085460
+cuda,--arbol gpu,concentrada,20000,1,1,arbol,0.155190
+cuda,--arbol gpu,concentrada,20000,1,1,recorrido,0.113021
+cuda,--arbol gpu,concentrada,20000,1,1,integracion,0.050071
+cuda,--arbol gpu,concentrada,20000,1,1,total,0.403742
+cuda,--arbol cpu,concentrada,20000,1,2,ordenamiento,0.082021
+cuda,--arbol cpu,concentrada,20000,1,2,arbol,0.064011
+cuda,--arbol cpu,concentrada,20000,1,2,recorrido,0.134558
+cuda,--arbol cpu,concentrada,20000,1,2,integracion,0.009915
+cuda,--arbol cpu,concentrada,20000,1,2,total,0.290505
+cuda,--arbol gpu,concentrada,20000,1,2,ordenamiento,0.054729
+cuda,--arbol gpu,concentrada,20000,1,2,arbol,0.128229
+cuda,--arbol gpu,concentrada,20000,1,2,recorrido,0.111026
+cuda,--arbol gpu,concentrada,20000,1,2,integracion,0.004920
+cuda,--arbol gpu,concentrada,20000,1,2,total,0.298904
+cuda,--arbol cpu,concentrada,50000,1,0,ordenamiento,0.138420
+cuda,--arbol cpu,concentrada,50000,1,0,arbol,0.087682
+cuda,--arbol cpu,concentrada,50000,1,0,recorrido,0.359594
+cuda,--arbol cpu,concentrada,50000,1,0,integracion,0.004532
+cuda,--arbol cpu,concentrada,50000,1,0,total,0.590228
+cuda,--arbol gpu,concentrada,50000,1,0,ordenamiento,0.127344
+cuda,--arbol gpu,concentrada,50000,1,0,arbol,0.292286
+cuda,--arbol gpu,concentrada,50000,1,0,recorrido,0.326185
+cuda,--arbol gpu,concentrada,50000,1,0,integracion,0.005360
+cuda,--arbol gpu,concentrada,50000,1,0,total,0.751175
+cuda,--arbol cpu,concentrada,50000,1,1,ordenamiento,0.158877
+cuda,--arbol cpu,concentrada,50000,1,1,arbol,0.093146
+cuda,--arbol cpu,concentrada,50000,1,1,recorrido,0.365136
+cuda,--arbol cpu,concentrada,50000,1,1,integracion,0.017018
+cuda,--arbol cpu,concentrada,50000,1,1,total,0.634177
+cuda,--arbol gpu,concentrada,50000,1,1,ordenamiento,0.136378
+cuda,--arbol gpu,concentrada,50000,1,1,arbol,0.293807
+cuda,--arbol gpu,concentrada,50000,1,1,recorrido,0.327881
+cuda,--arbol gpu,concentrada,50000,1,1,integracion,0.012524
+cuda,--arbol gpu,concentrada,50000,1,1,total,0.770590
+cuda,--arbol cpu,concentrada,50000,1,2,ordenamiento,0.134029
+cuda,--arbol cpu,concentrada,50000,1,2,arbol,0.086282
+cuda,--arbol cpu,concentrada,50000,1,2,recorrido,0.358094
+cuda,--arbol cpu,concentrada,50000,1,2,integracion,0.004002
+cuda,--arbol cpu,concentrada,50000,1,2,total,0.582407
+cuda,--arbol gpu,concentrada,50000,1,2,ordenamiento,0.122189
+cuda,--arbol gpu,concentrada,50000,1,2,arbol,0.290924
+cuda,--arbol gpu,concentrada,50000,1,2,recorrido,0.326732
+cuda,--arbol gpu,concentrada,50000,1,2,integracion,0.013129
+cuda,--arbol gpu,concentrada,50000,1,2,total,0.752974
+cuda,--arbol cpu,concentrada,100000,1,0,ordenamiento,0.299276
+cuda,--arbol cpu,concentrada,100000,1,0,arbol,0.186566
+cuda,--arbol cpu,concentrada,100000,1,0,recorrido,0.691008
+cuda,--arbol cpu,concentrada,100000,1,0,integracion,0.020500
+cuda,--arbol cpu,concentrada,100000,1,0,total,1.197350
+cuda,--arbol gpu,concentrada,100000,1,0,ordenamiento,0.394122
+cuda,--arbol gpu,concentrada,100000,1,0,arbol,0.567060
+cuda,--arbol gpu,concentrada,100000,1,0,recorrido,0.628132
+cuda,--arbol gpu,concentrada,100000,1,0,integracion,0.070073
+cuda,--arbol gpu,concentrada,100000,1,0,total,1.659387
+cuda,--arbol cpu,concentrada,100000,1,1,ordenamiento,0.438591
+cuda,--arbol cpu,concentrada,100000,1,1,arbol,0.548621
+cuda,--arbol cpu,concentrada,100000,1,1,recorrido,0.713540
+cuda,--arbol cpu,concentrada,100000,1,1,integracion,0.051054
+cuda,--arbol cpu,concentrada,100000,1,1,total,1.751806
+cuda,--arbol gpu,concentrada,100000,1,1,ordenamiento,0.260999
+cuda,--arbol gpu,concentrada,100000,1,1,arbol,0.559772
+cuda,--arbol gpu,concentrada,100000,1,1,recorrido,0.628500
+cuda,--arbol gpu,concentrada,100000,1,1,integracion,0.012538
+cuda,--arbol gpu,concentrada,100000,1,1,total,1.461809
+cuda,--arbol cpu,concentrada,100000,1,2,ordenamiento,0.298529
+cuda,--arbol cpu,concentrada,100000,1,2,arbol,0.188769
+cuda,--arbol cpu,concentrada,100000,1,2,recorrido,0.688013
+cuda,--arbol cpu,concentrada,100000,1,2,integracion,0.010062
+cuda,--arbol cpu,concentrada,100000,1,2,total,1.185373
+cuda,--arbol gpu,concentrada,100000,1,2,ordenamiento,0.248519
+cuda,--arbol gpu,concentrada,100000,1,2,arbol,0.557686
+cuda,--arbol gpu,concentrada,100000,1,2,recorrido,0.628907
+cuda,--arbol gpu,concentrada,100000,1,2,integracion,0.008495
+cuda,--arbol gpu,concentrada,100000,1,2,total,1.443607
+cuda,--arbol cpu,concentrada,200000,1,0,ordenamiento,0.566198
+cuda,--arbol cpu,concentrada,200000,1,0,arbol,0.343144
+cuda,--arbol cpu,concentrada,200000,1,0,recorrido,1.497785
+cuda,--arbol cpu,concentrada,200000,1,0,integracion,0.019623
+cuda,--arbol cpu,concentrada,200000,1,0,total,2.426750
+cuda,--arbol gpu,concentrada,200000,1,0,ordenamiento,0.739863
+cuda,--arbol gpu,concentrada,200000,1,0,arbol,1.115397
+cuda,--arbol gpu,concentrada,200000,1,0,recorrido,1.311119
+cuda,--arbol gpu,concentrada,200000,1,0,integracion,0.044437
+cuda,--arbol gpu,concentrada,200000,1,0,total,3.210816
+cuda,--arbol cpu,concentrada,200000,1,1,ordenamiento,0.589530
+cuda,--arbol cpu,concentrada,200000,1,1,arbol,0.364450
+cuda,--arbol cpu,concentrada,200000,1,1,recorrido,1.415922
+cuda,--arbol cpu,concentrada,200000,1,1,integracion,0.020653
+cuda,--arbol cpu,concentrada,200000,1,1,total,2.390555
+cuda,--arbol gpu,concentrada,200000,1,1,ordenamiento,0.569522
+cuda,--arbol gpu,concentrada,200000,1,1,arbol,1.111283
+cuda,--arbol gpu,concentrada,200000,1,1,recorrido,1.307853
+cuda,--arbol gpu,concentrada,200000,1,1,integracion,0.020688
+cuda,--arbol gpu,concentrada,200000,1,1,total,3.009346
+cuda,--arbol cpu,concentrada,200000,1,2,ordenamiento,0.610213
+cuda,--arbol cpu,concentrada,200000,1,2,arbol,0.383715
+cuda,--arbol cpu,concentrada,200000,1,2,recorrido,1.413779
+cuda,--arbol cpu,concentrada,200000,1,2,integracion,0.026085
+cuda,--arbol cpu,concentrada,200000,1,2,total,2.433792
+cuda,--arbol gpu,concentrada,200000,1,2,ordenamiento,0.722443
+cuda,--arbol gpu,concentrada,200000,1,2,arbol,1.114585
+cuda,--arbol gpu,concentrada,200000,1,2,recorrido,1.313026
+cuda,--arbol gpu,concentrada,200000,1,2,integracion,0.056846
+cuda,--arbol gpu,concentrada,200000,1,2,total,3.206900
