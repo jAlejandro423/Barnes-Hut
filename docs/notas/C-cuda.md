@@ -2,7 +2,6 @@
 
 Plan y decisiones para la versión CUDA. El port está en la rama `feat/cuda-arbol` (PR #16):
 `cuda/tree_gpu.cuh` construye el árbol en la GPU y `sim_forces` mide las fases con `cudaEvent`.
-Falta la sesión de Colab T4 para `verify.py`.
 
 ## Estado — prueba de B en GTX 1650 (2026-12-10)
 
@@ -60,15 +59,17 @@ antes de decidir**: allí la CPU de Colab es más lenta y el resultado puede ser
 - Colab: el repo se clona en la sesión, `cuda/barnes_hut_colab.ipynb` compila el `.cu` con `nvcc`
   y ejecuta `verify.py` con `--version cuda` (o `--cmd` apuntando a `./cuda/bh`).
 
+## Resultados en la T4 (Etapa 2 — Árbol en GPU)
+
+- **`verify.py --version cuda` (100 pasos):** PASO en uniforme ($\theta=0.5$ y $\theta=0.0$), plummer y dos_cúmulos; concentrada falla la energía como es habitual por la alta densidad.
+- **`compute-sanitizer` (las 4 herramientas):** 0 errores (`memcheck`, `racecheck`, `initcheck`, `synccheck`).
+- **Comparación Etapa 1 vs Etapa 2 (N = 200.000, 10 pasos, medianas):**
+  - plummer etapa 1 (árbol en CPU): ordenamiento 0.472s, árbol 0.346s (solo construcción en CPU), recorrido 1.928s (incluía copias H2D de pos/mass), total 2.813s.
+  - plummer etapa 2 (árbol en GPU): ordenamiento 0.460s, árbol 1.128s (~3× más lento, incluye subida de pos, mass y códigos), recorrido 1.765s, total 3.370s (+20% en total).
+  - *Nota justa de comparación (`arbol + recorrido`):* 2.274s en la etapa 1 contra 2.893s en la etapa 2. La etapa 2 es **más lenta** (~20% en total, árbol ~3× más lento) debido a que el conteo y creación usan un hilo por nodo, serializando los niveles altos (el nivel 0 procesa 200k códigos en serie). Se conservan los CSV de la etapa 1 como referencia (`results/bench_cuda_etapa1_*.csv`).
+
 ## Pendiente (T4)
 
-- `verify.py --version cuda`, `compute-sanitizer` y la comparación de los 9 arreglos contra
-  `core_c` en la T4 (B ya lo hizo en la GTX 1650; falta la sesión con la GPU de Colab).
-- Al comparar con la etapa 1: la fase `arbol` de la etapa 2 incluye la subida de pos/mass/códigos
-  a la GPU (en la etapa 1 la construcción era en CPU y esas copias no estaban en ninguna fase);
-  anotado también en el notebook desde el commit 9c88754.
-- `BRANCH` del notebook: ya quedó en `main` (último commit antes del merge). La sesión T4 se corre
-  con `feat/cuda-arbol` cambiando ese valor a mano (está marcado como `PUNTO DE MODIFICACIÓN`).
 - Repetir el experimento de warps de B en la T4 con N = 200.000.
 
 ## Preguntas probables en la sustentación
