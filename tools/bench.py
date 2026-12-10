@@ -21,6 +21,11 @@ Pasos:
 
 Speedup S(P) = T(1) / T(P) y eficiencia E(P) = S(P) / P, con T = mediana del total de las repeticiones.
 Se usa la mediana y no el promedio porque una repetición lenta (otro programa usando la CPU) no la mueve.
+
+Ojo con "total" en MPI: cada fase del CSV es la del proceso más lento EN ESA FASE (Reduce con MAX), y
+el más lento puede ser un proceso distinto en cada fase. La suma de máximos es mayor o igual que el
+máximo de las sumas, así que "total" sobrestima un poco el tiempo real de la corrida en MPI. En mp,
+omp y cuda las fases se miden en un solo lugar y "total" es exacto.
 """
 import argparse
 import csv

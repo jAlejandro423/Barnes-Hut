@@ -37,6 +37,9 @@ from core_py.tree import Tree, build_tree, compute_mass_com                     
 
 PHASES = ["ordenamiento", "arbol", "recorrido", "integracion", "comunicacion"]
 
+MAX_N_ENERGY = 5000     # PUNTO DE MODIFICACIÓN: tope de N para --energy-log (U es O(N²)). Mismo valor
+                        # que MAX_N_ENERGY en mpi/main.py, BH_MAX_N_ENERGY en core_c y el --n de verify.py.
+
 # Tipo y columnas de cada arreglo del árbol (los 9 campos de Tree, en el mismo orden).
 TREE_LAYOUT = {
     "node_center": (np.float64, 3), "node_half": (np.float64, 0), "node_mass": (np.float64, 0),
@@ -362,9 +365,13 @@ def main():
     args = parse_args()
     pos, vel, mass = read_input(args.input)
     n = pos.shape[0]
-    version = f"mp-{args.strategy}"
+    version = "mp"      # la estrategia va en la columna "variante" de bench.py, como --partition en MPI
     print(f"N = {n}, P = {args.workers}, estrategia = {args.strategy}, pasos = {args.steps}, "
           f"dt = {args.dt}, theta = {args.theta}, eps = {args.eps}")
+    # Con N grande no se reporta energía: U es O(N²) y con N = 200.000 tardaría más que la simulación.
+    if args.energy_log and n > MAX_N_ENERGY:
+        print(f"Aviso: N = {n} > {MAX_N_ENERGY}; no se calcula U ni se escribe {args.energy_log}")
+        args.energy_log = None
 
     sim = Simulation(pos, vel, mass, args.workers, args.strategy)
     try:
