@@ -144,7 +144,29 @@ partículas (la GPU recorre exactamente los mismos nodos). `compute-sanitizer`: 
   referencia, OpenMP con N = 200.000: recorrido de 29,4 s con 1 hilo y 8,3 s con 8 hilos. La GPU, aún con
   copias y en FP64, recorre ~1,8 veces más rápido que 8 hilos de CPU.
 
+### 2026-12-09 — `cuda/barnes_hut_colab.ipynb`: notebook de entrega
+
+1. **El código llega con `git clone`** del repo (es público), con una variable `BRANCH`
+   (`PUNTO DE MODIFICACIÓN`): `feat/cuda-recorrido` mientras el PR #14 está abierto, `main` después.
+   - Descartado: Google Drive o subir un zip. Son más pasos y es fácil terminar con código viejo.
+2. **Se compila con el mismo `Makefile`**, detectando la arquitectura de la GPU asignada
+   (`nvidia-smi --query-gpu=compute_cap`), por si Colab no diera una T4.
+3. **Celdas en el orden en que se defiende:** GPU → `verify.py` (5 casos; concentrada se reporta, y
+   falla en la energía como en todas las versiones) → `compute-sanitizer` (memcheck, racecheck,
+   initcheck, synccheck) → `bench.py` (plummer y concentrada, N = 20k a 200k, 10 pasos, 3 repeticiones)
+   → tabla y gráfica del desglose por fase → descarga de los CSV y la gráfica.
+4. **Sin `pandas`:** no está en `requirements.txt`. Colab lo trae, pero la tabla se arma con `csv` y
+   `numpy` para no depender de algo fuera del proyecto y para poder probar el notebook en local.
+5. **Gráfica:** barras apiladas al 100 % con la fracción de cada fase por N y el tiempo por paso
+   arriba. Responde a la pregunta del informe: qué fase domina y cómo cambia con N.
+
+**Probado en local** (GTX 1650; todas las celdas menos `git clone` y la descarga de Colab, con N = 20k y
+50k): compila, `verify.py` da los resultados esperados, `compute-sanitizer` da 0 errores en las 4
+herramientas, y `bench.py`, la tabla y la gráfica funcionan. Ya se ve que en concentrada con N = 20k
+el árbol en CPU pesa ~43 % del paso: la etapa 2 (árbol de C en GPU) lo va a reducir.
+**Falta correrlo en Colab** y guardar el `.ipynb` con las salidas (es lo que pide la entrega).
+
 ## Pendiente
 
 - Etapa 2 cuando esté `tree_gpu.cuh` de C: árbol en GPU, KDK en kernels, `cudaEvent` en todas las fases.
-- Notebook de Colab (`cuda/barnes_hut_colab.ipynb`) con la sesión probada en la T4, y mediciones con `bench.py`.
+- Correr el notebook en Colab (T4) y subir el `.ipynb` con salidas, los CSV y la gráfica a `results/`.
