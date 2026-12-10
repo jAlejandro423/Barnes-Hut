@@ -293,9 +293,56 @@ que todo soporta procesos sin partículas.
    condición usa N, que todos recibieron en el `bcast`, así que todos los procesos dejan de llamar a las
    colectivas de la energía a la vez. Descartado: escribir U = 0 o solo K (rompe el contrato step,K,U,E).
 
+## Mediciones con `bench.py` (2026-12-10)
+
+Comando (uno por distribución, Morton y ORB alternadas en cada repetición):
+`python tools/bench.py --version mpi --variant "--partition morton" --variant "--partition orb"
+--procs 1 2 4 8 16 --n 20000 200000 --tipo <plummer|concentrada>` (10 pasos, 3 repeticiones, mediana).
+Datos: `results/bench_mpi_plummer.csv` y `results/bench_mpi_concentrada.csv`. Máquina: la de arriba.
+
+1. **Speedup con N = 200.000** (T(1) en segundos, 10 pasos):
+
+   | P  | plummer Morton | plummer ORB | concentrada Morton | concentrada ORB |
+   |----|----------------|-------------|--------------------|-----------------|
+   | 1  | 34,7 s         | 34,4 s      | 24,6 s             | 24,0 s          |
+   | 2  | 1,79×          | 1,61×       | 1,72×              | 1,61×           |
+   | 4  | **2,46×**      | 2,01×       | **2,20×**          | 2,09×           |
+   | 8  | 2,40×          | 1,91×       | 2,00×              | 1,18× (ruido)   |
+   | 16 | 1,72×          | 1,04×       | 1,41×              | 0,89×           |
+
+   Con N = 20.000 el patrón es el mismo con speedups menores (Morton plummer: 1,88× / 2,69× / 2,60× /
+   1,24×). ORB concentrada P = 8 no es confiable: las 3 repeticiones dieron 13,0 / 20,4 / 27,1 s.
+2. **Desglose, plummer 200k, Morton** (proceso más lento por fase, segundos en 10 pasos):
+
+   | P  | recorrido | comunicación | ordenamiento | total |
+   |----|-----------|--------------|--------------|-------|
+   | 1  | 33,6      | 0,6          | 0,3          | 34,7  |
+   | 4  | 11,2      | 2,4          | 0,3          | 14,1  |
+   | 8  | 9,4       | 4,6          | 0,5          | 14,4  |
+   | 16 | 8,3       | 11,6         | 0,3          | 20,2  |
+
+3. **Lectura:**
+   - **El óptimo es P = 4 = núcleos físicos.** De 4 a 8 el recorrido baja solo 16 % (los hilos de
+     Hyper-Threading comparten las unidades de cálculo) y la comunicación se duplica: el total no mejora.
+     Se cumplió la predicción de la sección "Máquina de medición".
+   - **Con P = 16 (más procesos que hilos) empeora.** `comunicacion` llega a 11,6 s porque esa fase
+     incluye construir el LET **y la espera en las colectivas**: un proceso desalojado por el sistema
+     operativo llega tarde al `Alltoallv` y todos lo esperan.
+   - **Morton gana a ORB con P ≥ 2**, sin desbalance en ninguno de los dos (≤ 1,004 con P = 4). ORB hace
+     más interacciones: con P = 4, 92,3 M contra 79,0 M por proceso en plummer (+17 %) y 46,5 M contra
+     40,6 M en concentrada (+15 %). Con Morton, la suma de los 4 (316 M) es casi la de P = 1 (315,6 M).
+     Hipótesis, **no medida**: los dominios de Morton son celdas enteras del octree; los cortes de ORB
+     parten celdas, y cada pedazo llega en un LET distinto y se evalúa aparte.
+   - **ORB tiene trabajo redundante:** cada proceso junta las N posiciones y calcula la bisección
+     completa, así que `ordenamiento` crece con P (plummer: 0,2 s con P = 1, 5,1 s con P = 16).
+     Es la fracción secuencial que aplana su curva antes que la de Morton.
+   - **ORB comunica menos** (plummer P = 4: 1,6 contra 2,4 s; A midió 2,1 contra 4,3 s en dos_cumulos),
+     pero no compensa el recorrido extra.
+   - **Corrige la conclusión del 2026-12-07** ("con N grande, ORB gana en concentrada"): era una sola
+     corrida de 3 pasos. Con 10 pasos y 3 repeticiones, en concentrada P = 4 quedan casi empatados
+     (11,2 contra 11,5 s); con P = 8 la mediana favorece a Morton (12,3 contra 20,4 s), pero ORB es muy ruidoso.
+
 ## Decisiones pendientes (proponer antes de programar)
 
 - Mejora del LET con varias cajas por proceso: menos urgente, ORB ya reduce el LET de concentrada del
   83 % al 23 %. Decidir con las mediciones si vale la pena para Morton.
-- Mediciones para el informe (P = 1, 2, 4, 8, 12, 16; N de 20.000 a 200.000; las dos particiones).
-  Falta `tools/bench.py`: acordar en el grupo quién lo hace.
