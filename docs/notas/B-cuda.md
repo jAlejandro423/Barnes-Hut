@@ -77,6 +77,34 @@ byte a byte tras copiarlos a la GPU y traerlos de vuelta. Un kernel lee la masa 
 de las hojas (0,999999999999923; la diferencia es el orden de la suma en punto flotante, no un error).
 `tree_free_device` dos veces no falla. `compute-sanitizer --leak-check full` da 0 errores.
 
+### 2026-12-09 — `cuda/traverse_gpu.cuh`: kernel de recorrido
+
+1. **Un hilo por partícula, en orden de Morton.** Los 32 hilos de un warp son vecinas en el espacio:
+   recorren casi los mismos nodos y toman casi las mismas decisiones, y eso da poca divergencia.
+   La asignación hilo → partícula está en `particle_of_thread` (`PUNTO DE MODIFICACIÓN`; identidad por
+   defecto, con la variante intercalada en el comentario para la demo).
+   - Descartado: recorrido cooperativo por warp (pila compartida, los 32 hilos deciden juntos). Elimina
+     la divergencia, pero es mucho más difícil de explicar y modificar en la demo.
+   - Descartado por ahora: los primeros niveles del árbol en memoria compartida (optimización si las
+     mediciones muestran que la memoria es el cuello de botella).
+2. **Sin recursión, con `node_next`:** el mismo `while (node != -1)` de `bh_accel_one`. Sin pila, sin
+   memoria compartida y sin `__syncthreads()`: los hilos no comparten nada.
+3. **Sin condición de carrera:** cada hilo escribe solo `acc[i]` y `cost[i]` de su partícula. El
+   `if (t >= n) return` evita que los hilos sobrantes del último bloque escriban fuera del arreglo.
+4. **FP64**, como `core_c`. En la T4 y la 1650, FP64 es 1/32 de FP32, pero con FP32 no se cumple la
+   tolerancia de energía de `verify.py`.
+5. **`BLOCK_SIZE = 128`** (`PUNTO DE MODIFICACIÓN`, múltiplo de 32). El kernel usa 62 registros por
+   hilo (`-Xptxas -v`): en Turing caben 1024 hilos por SM, así que hay ocupación completa.
+6. **FMA activada (la opción por defecto de `nvcc`).** Con FMA, `a·b + c` es una sola instrucción con un
+   redondeo; la CPU redondea dos veces. Por eso solo ~10 % de las aceleraciones son idénticas bit a
+   bit, con un error relativo ≤ 3,2e-15. Con `--fmad=false` coinciden el 100 % bit a bit: eso prueba
+   que el port es exacto. Se deja FMA (más rápida y más precisa); `--fmad=false` queda para probar.
+
+**Comprobado** contra `bh_compute_accelerations` de `core_c`, con el mismo árbol (uniforme, plummer y
+concentrada con N = 5000; dos_cumulos con N = 3001; θ = 0,5 y 0): costo igual en el 100 % de las
+partículas (la GPU recorre exactamente los mismos nodos). `compute-sanitizer`: memcheck con
+`--leak-check full`, racecheck e initcheck, todos con 0 errores.
+
 ## Pendiente
 
-- Kernel de recorrido, `barnes_hut.cu`, `verify.py`, `cudaEvent`, `compute-sanitizer` y el notebook.
+- `barnes_hut.cu`, `verify.py`, `cudaEvent`, `compute-sanitizer` y el notebook.
