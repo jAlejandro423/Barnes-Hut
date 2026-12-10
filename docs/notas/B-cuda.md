@@ -197,7 +197,58 @@ con las salidas está en `cuda/barnes_hut_colab.ipynb`; los CSV y la gráfica, e
    N = 200.000), pero su ordenamiento tarda más (0,061 contra 0,047 s). La causa no está medida
    todavía: hay que separar códigos de Morton, ordenamiento y permutación antes de explicarla.
 
+### 2026-12-10 — Experimento: asignación de partículas a warps (`cuda/experimento_warps.cu`)
+
+**Pregunta:** ¿cuánto se gana asignando a cada warp 32 partículas consecutivas en orden de Morton?
+El enunciado pide "mínima divergencia dentro del warp"; esto lo mide.
+
+**Diseño:** mismo árbol (`core_c`) y mismas partículas; solo cambia qué partícula calcula cada hilo:
+`morton` (la de `barnes_hut.cu`), `intercalada` (el warp w toma las partículas w, w + W, w + 2W...,
+lejanas entre sí) y `aleatoria` (permutación con semilla fija). Se mide solo el kernel con `cudaEvent`
+(mediana de 7) y la **eficiencia de warp** = Σ interacciones / (32 · Σ máx. del warp), con el costo
+por partícula: un warp avanza al ritmo de su hilo más largo. Se usa porque Colab no tiene `ncu`.
+- Descartado: cambiar `particle_of_thread` y recompilar tres veces (lento y fácil de equivocar).
+- Descartado: una opción nueva en el CLI de `bh` (rompe el contrato común).
+
+**Predicción previa (B):** la aleatoria sería la más lenta, unas 3×.
+
+**Resultados** (GTX 1650, θ = 0,5; `results/cuda_warps_gtx1650.csv`). Las aceleraciones son idénticas
+bit a bit con las tres asignaciones, y `compute-sanitizer` da 0 errores:
+
+| caso | morton | intercalada | aleatoria | eficiencia de warp (morton / aleatoria) |
+|---|---|---|---|---|
+| plummer, N = 100.000 | 209 ms | 268 ms (1,28×) | 267 ms (1,28×) | 93,6 % / 77,5 % |
+| concentrada, N = 100.000 | 216 ms | 279 ms (1,29×) | 278 ms (1,29×) | 93,8 % / 79,2 % |
+| uniforme, N = 100.000 | 93 ms | 111 ms (1,20×) | 128 ms (1,39×) | 87,7 % / 75,3 % |
+| plummer, N = 20.000 | 42 ms | 51 ms (1,21×) | 51 ms (1,22×) | 89,4 % / 71,9 % |
+| **control:** plummer, N = 20.000, θ = 0 | 318 ms | 318 ms (1,00×) | 318 ms (1,00×) | 100 % / 100 % |
+
+**Lectura:**
+1. **El orden de Morton gana entre 20 % y 40 %, no 3×.** La predicción falló, y la razón es de diseño.
+2. **El control confirma que se mide divergencia:** con θ = 0 todas las partículas recorren el árbol
+   completo en el mismo orden, la eficiencia es 100 % y el tiempo es idéntico con las tres asignaciones.
+3. **La pérdida de tiempo coincide con la pérdida de eficiencia de warp:** plummer 100k, 93,6 / 77,5 =
+   1,21 contra 1,28 medido; plummer 20k, 89,4 / 71,9 = 1,24 contra 1,22. La mayor parte de la
+   penalización se explica por el desbalance de iteraciones dentro del warp.
+4. **Por qué no es 3×:** con `node_next`, cada iteración del `while` ejecuta el mismo código para un
+   nodo, sea cual sea. Hilos en nodos distintos siguen avanzando juntos; solo se separan en el `if` de
+   cada iteración (hoja, aceptar o abrir), que es corto. Lo que más cuesta es que el warp da tantas
+   vueltas como su hilo más largo. Con recursión o con pila, los subárboles distintos se ejecutarían uno
+   tras otro y la penalización sería mayor (no medido).
+5. Que Morton tenga ya 88–94 % de eficiencia, y no 100 %, se debe a que las vecinas en la curva no hacen
+   exactamente el mismo número de interacciones (sobre todo en los bordes de las celdas).
+6. No separado: cuánto de la diferencia viene de la memoria (con Morton, el warp lee los mismos nodos, y
+   esas lecturas se sirven juntas). La coincidencia del punto 3 sugiere que es poco: el kernel en FP64
+   está limitado por el cálculo, lo que ayuda a ocultar la latencia de memoria (hipótesis, no medida).
+   Uniforme con la aleatoria (1,39× contra 1,20× de la intercalada) es el único caso donde la memoria
+   parece pesar más.
+
+**Para la demo:** si piden cambiar la asignación a warps, el cambio va en `particle_of_thread`
+(`traverse_gpu.cuh`); el resultado no cambia (verificar con `--dump-forces`) y el tiempo de `recorrido`
+sube ~20–40 %.
+
 ## Pendiente
 
 - Etapa 2 cuando esté `tree_gpu.cuh` de C: árbol en GPU, KDK en kernels, `cudaEvent` en todas las fases.
   Volver a correr el notebook en la T4 y comparar la gráfica con la de la etapa 1.
+- Repetir el experimento de warps en la T4 (N = 200.000).

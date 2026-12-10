@@ -34,3 +34,4 @@ data/*
 
 # Binario de CUDA
 cuda/bh
+cuda/experimento_warps

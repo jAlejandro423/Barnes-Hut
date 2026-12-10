@@ -14,9 +14,15 @@ CORE_OBJS = ../core_c/morton.o ../core_c/tree.o ../core_c/traverse.o ../core_c/i
 CORE_HEADERS = $(wildcard ../core_c/*.h)
 CUDA_HEADERS = $(wildcard *.cuh)
 
-.PHONY: all clean
+.PHONY: all clean experimento
 
 all: bh
+
+# Experimento de asignación de partículas a warps (no lo usa verify.py).
+experimento: experimento_warps
+
+experimento_warps: experimento_warps.cu $(CUDA_HEADERS) $(CORE_HEADERS) $(CORE_OBJS)
+	$(NVCC) $(NVCCFLAGS) -o $@ experimento_warps.cu $(CORE_OBJS) $(LDFLAGS)
 
 bh: barnes_hut.cu $(CUDA_HEADERS) $(CORE_HEADERS) $(CORE_OBJS)
 	$(NVCC) $(NVCCFLAGS) -o $@ barnes_hut.cu $(CORE_OBJS) $(LDFLAGS)
@@ -25,4 +31,4 @@ bh: barnes_hut.cu $(CUDA_HEADERS) $(CORE_HEADERS) $(CORE_OBJS)
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 clean:
-	rm -f bh $(CORE_OBJS)
+	rm -f bh experimento_warps $(CORE_OBJS)
