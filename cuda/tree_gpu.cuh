@@ -36,7 +36,12 @@ __device__ __forceinline__ int is_leaf_candidate_gpu(int64_t count, int level) {
     return count <= BH_LEAF_SIZE || level >= BH_MAX_DEPTH || level >= BH_BITS_PER_AXIS;
 }
 
-/* Paso 1: cuenta cuántos hijos (tramos de octante) tiene cada nodo del nivel. */
+/* Paso 1: cuenta cuántos hijos (tramos de octante) tiene cada nodo del nivel.
+ * CONOCIDO (B, GTX 1650): un hilo por nodo recorre sus códigos en serie; en el nivel 0 un solo
+ * hilo pasa los 200k códigos (~21 ms, y lo mismo en create_children). Alternativa: marcar en cada
+ * k si el octante cambia respecto de k-1 dentro del padre y escanear las marcas (CUB).
+ * PUNTO DE MODIFICACIÓN: paralelizar el conteo/creación por partícula. Medir en la T4 antes de
+ * decidir (la CPU de Colab es más lenta que la de la máquina de B). */
 __global__ void count_children_kernel(const uint64_t *codes,
     const int64_t *node_body_start, const int64_t *node_body_count, const int64_t *node_level,
     int64_t *node_n_children, int64_t *node_first_child,
@@ -64,7 +69,7 @@ __global__ void count_children_kernel(const uint64_t *codes,
 /* Paso 3: crea los hijos. first_child ya viene asignado (scan en host). */
 __global__ void create_children_kernel(const uint64_t *codes,
     Vec3 *node_center, double *node_half, double *node_mass, Vec3 *node_com,
-    int64_t *node_first_child, const int64_t *node_n_children, int64_t *node_body_start,
+    int64_t *node_first_child, int64_t *node_n_children, int64_t *node_body_start,
     int64_t *node_body_count, int64_t *node_next, int64_t *node_level,
     int64_t level_start, int64_t level_end)
 {
@@ -170,6 +175,49 @@ __global__ void mass_com_kernel(DeviceTree tree, const Vec3 *pos, const double *
 
 static inline int64_t div_up_i64(int64_t a, int64_t b) { return (a + b - 1) / b; }
 
+/* Crecimiento de capacidad: reserva un buffer nuevo, copia los n válidos de device a device y
+ * libera el viejo. Los índices [0, n) no cambian, así que first_child ya asignado sigue sirviendo. */
+static void grow_v3(Vec3 **slot, int64_t new_capacity, int64_t n)
+{
+    Vec3 *fresh = NULL;
+    CUDA_CHECK(cudaMalloc((void **)&fresh, (size_t)new_capacity * sizeof(Vec3)));
+    CUDA_CHECK(cudaMemcpy(fresh, *slot, (size_t)n * sizeof(Vec3), cudaMemcpyDeviceToDevice));
+    CUDA_CHECK(cudaFree(*slot));
+    *slot = fresh;
+}
+
+static void grow_f64(double **slot, int64_t new_capacity, int64_t n)
+{
+    double *fresh = NULL;
+    CUDA_CHECK(cudaMalloc((void **)&fresh, (size_t)new_capacity * sizeof(double)));
+    CUDA_CHECK(cudaMemcpy(fresh, *slot, (size_t)n * sizeof(double), cudaMemcpyDeviceToDevice));
+    CUDA_CHECK(cudaFree(*slot));
+    *slot = fresh;
+}
+
+static void grow_i64(int64_t **slot, int64_t new_capacity, int64_t n)
+{
+    int64_t *fresh = NULL;
+    CUDA_CHECK(cudaMalloc((void **)&fresh, (size_t)new_capacity * sizeof(int64_t)));
+    CUDA_CHECK(cudaMemcpy(fresh, *slot, (size_t)n * sizeof(int64_t), cudaMemcpyDeviceToDevice));
+    CUDA_CHECK(cudaFree(*slot));
+    *slot = fresh;
+}
+
+static void grow_tree_capacity(DeviceTree *t, int64_t **d_node_level, int64_t new_capacity, int64_t n)
+{
+    grow_v3(&t->node_center, new_capacity, n);
+    grow_f64(&t->node_half, new_capacity, n);
+    grow_f64(&t->node_mass, new_capacity, n);
+    grow_v3(&t->node_com, new_capacity, n);
+    grow_i64(&t->node_first_child, new_capacity, n);
+    grow_i64(&t->node_n_children, new_capacity, n);
+    grow_i64(&t->node_body_start, new_capacity, n);
+    grow_i64(&t->node_body_count, new_capacity, n);
+    grow_i64(&t->node_next, new_capacity, n);
+    grow_i64(d_node_level, new_capacity, n);
+}
+
 /* Construye el árbol en GPU desde códigos de Morton YA ORDENADOS (en device).
  * Reserva los 9 arreglos de DeviceTree en GPU y los llena. node_level es temporal (solo construcción).
  * Los límites de nivel se guardan en levels (para compute_mass_com_gpu). */
@@ -231,9 +279,14 @@ static void build_tree_gpu(const uint64_t *d_codes, int64_t n, Vec3 origin, doub
         free(h_n_children);
         free(h_first_child);
 
+        /* PUNTO DE MODIFICACIÓN: si un nivel excede la capacidad, se reservan el doble (o next si
+         * es más), se copia device→device y se libera la vieja — igual que tree_reserve en core_c.
+         * Hace falta con colisiones: cada par casi coincidente forma una cadena de hasta 21 nodos
+         * de un solo hijo y el árbol pasa de 2n + 64 (B: 1000 pares a 1e-9 → 18.378 nodos). */
         if (next > capacity) {
-            fprintf(stderr, "Error: árbol excede capacidad (%lld > %lld)\n", (long long)next, (long long)capacity);
-            exit(1);
+            int64_t new_capacity = 2 * capacity > next ? 2 * capacity : next;
+            grow_tree_capacity(d_tree, &d_node_level, new_capacity, n_nodes);
+            capacity = new_capacity;
         }
         n_nodes = next;
 
