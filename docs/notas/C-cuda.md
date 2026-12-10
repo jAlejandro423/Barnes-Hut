@@ -1,7 +1,36 @@
 # Ficha del integrante C — port a CUDA (Colab T4)
 
-Plan y decisiones para la versión CUDA. Todavía no hay código; el port se hace después de que
-`core_c/` y `c_omp/` pasen `verify.py`.
+Plan y decisiones para la versión CUDA. El port está en la rama `feat/cuda-arbol` (PR #16):
+`cuda/tree_gpu.cuh` construye el árbol en la GPU y `sim_forces` mide las fases con `cudaEvent`.
+Falta la sesión de Colab T4 para `verify.py`.
+
+## Estado — prueba de B en GTX 1650 (2026-12-10)
+
+B probó el PR #16 en una copia (GTX 1650, sm_75 igual que la T4), sin tocar la rama:
+
+- El árbol coincide con `core_c`: mismo número de nodos y 8 de los 9 arreglos idénticos bit a bit
+  en uniforme, plummer, concentrada y dos_cumulos (N = 50.000). `node_com` difiere ~1e-16 por la
+  FMA; con `--fmad=false` son los 9 idénticos.
+- `verify.py` da los mismos números que `main`; `compute-sanitizer` (las 4 herramientas) da 0
+  errores; N = 1, 2 y 5 funcionan.
+
+Dos bloqueantes corregidos en la rama:
+
+1. `create_children_kernel` recibía `const int64_t *node_n_children` y escribía
+   `node_n_children[child] = 0` (no compila). Quitado el `const`.
+2. Capacidad fija `2n + 64`: con partículas casi coincidentes cada par forma una cadena de hasta
+   21 nodos de un solo hijo (B: 1000 pares a 1e-9 → core_c pide 18.378 nodos; la GPU fallaba con
+   "4374 > 4064"). Ahora, como `tree_reserve` en core_c, si un nivel excede la capacidad se
+   reservan el doble (o `next` si es más), se copia device→device y se libera la vieja.
+
+**Rendimiento (medido por B, solo árbol + masa, mediana de 5, sin copias):** en su GPU la
+construcción en GPU sale más lenta que `core_c` en CPU: 131 contra 76 ms en plummer 200k y 272
+contra 106 ms en concentrada 200k. La causa: los kernels dan un hilo por nodo y cada hilo recorre
+sus códigos en serie — en el nivel 0 un solo hilo pasa los 200k códigos (21 ms solo en
+`count_children`, lo mismo en `create_children`); en el nivel 1 son 8 hilos. Alternativa anotada
+como `PUNTO DE MODIFICACIÓN` en `tree_gpu.cuh`: marcar en cada posición k si el octante cambia
+respecto de k−1 dentro del padre y escanear esas marcas (por ejemplo con CUB). **Medir en la T4
+antes de decidir**: allí la CPU de Colab es más lenta y el resultado puede ser distinto.
 
 ## Decisiones previstas
 
@@ -31,9 +60,23 @@ Plan y decisiones para la versión CUDA. Todavía no hay código; el port se hac
 - Colab: el repo se clona en la sesión, `cuda/barnes_hut_colab.ipynb` compila el `.cu` con `nvcc`
   y ejecuta `verify.py` con `--version cuda` (o `--cmd` apuntando a `./cuda/bh`).
 
+## Pendiente (T4)
+
+- `verify.py --version cuda`, `compute-sanitizer` y la comparación de los 9 arreglos contra
+  `core_c` en la T4 (B ya lo hizo en la GTX 1650; falta la sesión con la GPU de Colab).
+- Al comparar con la etapa 1: la fase `arbol` de la etapa 2 incluye la subida de pos/mass/códigos
+  a la GPU (en la etapa 1 la construcción era en CPU y esas copias no estaban en ninguna fase);
+  anotado también en el notebook desde el commit 9c88754.
+- `BRANCH` del notebook: queda en `feat/cuda-arbol` para poder clonar la rama durante la sesión
+  T4; cambiarlo a `main` en el último commit justo antes del merge.
+- Repetir el experimento de warps de B en la T4 con N = 200.000.
+
 ## Preguntas probables en la sustentación
 
 - ¿Por qué `node_next` y no recursión? (CUDA no tiene pila por hilo barata; el salto es un arreglo).
 - ¿Cómo se evita la divergencia dentro del warp? (partículas con coste parecido, misma rama de poda
   la mayor parte del tiempo).
 - ¿Cómo se valida si Colab no tiene el repo mergeado? (comparar `--dump-forces` contra `c_omp/bh`).
+- ¿Por qué el árbol en GPU todavía no gana a la CPU? (un hilo por nodo recorre los códigos en
+  serie en los niveles altos; la alternativa es escanear marcas de octante, pendiente de medir en
+  la T4).
