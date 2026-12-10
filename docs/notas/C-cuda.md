@@ -2,7 +2,6 @@
 
 Plan y decisiones para la versión CUDA. El port está en la rama `feat/cuda-arbol` (PR #16):
 `cuda/tree_gpu.cuh` construye el árbol en la GPU y `sim_forces` mide las fases con `cudaEvent`.
-Falta la sesión de Colab T4 para `verify.py`.
 
 ## Estado — prueba de B en GTX 1650 (2026-12-10)
 
@@ -62,12 +61,17 @@ antes de decidir**: allí la CPU de Colab es más lenta y el resultado puede ser
 
 ## Resultados en la T4 (Etapa 2 — Árbol en GPU)
 
-- **`verify.py --version cuda` (100 pasos):** PASA en uniforme, plummer y dos_cúmulos (con $\theta=0.5$).
+- **`verify.py --version cuda` (100 pasos):** PASA en uniforme ($\theta=0.5$ y $\theta=0.0$), plummer y dos_cúmulos; concentrada falla la energía como es habitual por la alta densidad.
 - **`compute-sanitizer` (las 4 herramientas):** 0 errores (`memcheck`, `racecheck`, `initcheck`, `synccheck`).
 - **Comparación Etapa 1 vs Etapa 2 (N = 200.000, 10 pasos, medianas):**
-  - Plumero etapa 1 (árbol en CPU): ordenamiento 0.472s, árbol+copias 0.346s, recorrido 1.928s, total 2.813s.
-  - Plumero etapa 2 (árbol en GPU): ordenamiento 0.460s, árbol 1.128s, recorrido 1.765s, total 3.370s (+20%).
-  - *Hallazgo:* Pasar el árbol a la GPU resultó ligeramente más lento que construirlo en la CPU (`core_c`) debido a que el conteo y creación usan un hilo por nodo, serializando los niveles altos (p.ej. el nivel 0 procesa los 200k códigos en un solo hilo). Se conservan los CSV de la etapa 1 como referencia (`results/bench_cuda_etapa1_*.csv`).
+  - plummer etapa 1 (árbol en CPU): ordenamiento 0.472s, árbol 0.346s (solo construcción en CPU), recorrido 1.928s (incluía copias H2D de pos/mass), total 2.813s.
+  - plummer etapa 2 (árbol en GPU): ordenamiento 0.460s, árbol 1.128s (~3× más lento, incluye subida de pos, mass y códigos), recorrido 1.765s, total 3.370s (+20% en total).
+  - *Nota justa de comparación (`arbol + recorrido`):* 2.274s en la etapa 1 contra 2.893s en la etapa 2. La etapa 2 es **más lenta** (~20% en total, árbol ~3× más lento) debido a que el conteo y creación usan un hilo por nodo, serializando los niveles altos (el nivel 0 procesa 200k códigos en serie). Se conservan los CSV de la etapa 1 como referencia (`results/bench_cuda_etapa1_*.csv`).
+- *Nota sobre fases de CPU en Colab:* Las fases de CPU (`ordenamiento`, `integracion`) varían considerablemente entre repeticiones por la sobrecarga/throttling del entorno de Colab (p.ej. integración en concentrada 50k varía de 0.008 a 0.108s), mientras que las de GPU son estables. Esto explica ligeras fluctuaciones puntuales (como en las barras de 50k).
+
+## Pendiente (T4)
+
+- Repetir el experimento de warps de B en la T4 con N = 200.000.
 
 ## Preguntas probables en la sustentación
 
