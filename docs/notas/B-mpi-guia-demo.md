@@ -122,6 +122,248 @@ Eje de mayor varianza, menos sensible a unas pocas partículas lejanas que estir
 
 ---
 
+## Parte 2: LET y criterio de apertura
+
+> **Probado** el 2026-12-10 sobre `main` (`f35799e`), en la máquina de la demo. Cada cambio se aplicó,
+> se midió y se deshizo con `git checkout`.
+
+Cómo se usa θ en MPI: el **mismo** valor `--theta` decide dos cosas en dos lugares.
+- `accept_cell` (`core_py/traverse.py`): al recorrer, ¿esta celda vale como una masa puntual para
+  **esta partícula**? Distancia al centro de masa.
+- `can_prune` (`mpi/let.py`): al construir el LET para otro proceso, ¿el receptor aceptaría esta celda
+  para **cualquier** partícula de su caja? Misma fórmula, pero con la distancia **mínima** a la caja:
+  si se acepta en el punto más cercano, se acepta en todos.
+
+**Invariante:** `can_prune` tiene que ser al menos tan exigente como `accept_cell`. Si poda un nodo que
+el receptor habría abierto, ese receptor usa una masa puntual donde debía bajar por el árbol: el
+error ya no está acotado por θ, y **el programa no falla, solo da fuerzas peores**.
+
+**La prueba para detectar un LET que poda de más:** comparar el error de las fuerzas contra la suma
+directa con P = 1 (no hay LET) y con P = 4. Con el LET bien hecho, el error es el mismo:
+
+```bash
+python tools/verify.py --version mpi --workers 1 --n 2000 --tipo concentrada | grep -E "mediana|percentil"
+python tools/verify.py --version mpi --workers 4 --n 2000 --tipo concentrada | grep -E "mediana|percentil"
+```
+
+- **Medido** (2026-12-10): mediana 1,30e-2 con P = 1 y 1,29e-2 con P = 4; percentil 99: 2,19e-2 y 2,16e-2.
+  Con N = 20.000: 1,41e-2 y 1,40e-2. Si el LET podara de más, el error con P = 4 subiría claramente.
+- **Ojo, no sirve comparar las fuerzas de P = 1 contra las de P = 4 entre sí:** difieren hasta 5,7e-3
+  (mediana 2,1e-4) aunque las dos están bien. Con P = 4, cada proceso construye su árbol **solo con sus
+  partículas**: las celdas agrupan partículas distintas que en el árbol global y la aproximación es otra,
+  igual de buena. El LET reproduce exactamente el árbol local **del emisor**, no el árbol global de P = 1.
+
+### 2.1 "Cambien θ" o "cambien el criterio de apertura"
+
+**Solo θ:** no se toca código. `--theta` llega a `accept_cell` y a `can_prune` con el mismo valor.
+
+```bash
+mpirun -n 4 python mpi/main.py --input data/c20k.txt --steps 3 --theta 0.3
+```
+
+- Menor θ: más celdas abiertas, más interacciones, más `recorrido` **y LET más grandes** (más
+  `comunicacion`), porque el receptor necesita más detalle de las ramas remotas.
+- θ = 0: nunca se poda y cada LET es el árbol local completo del emisor. **Medido** (concentrada
+  20k, 3 pasos): P = 1 tarda 20,4 s y P = 4, 6,6 s, con `comunicacion` 0,39 s (contra 0,02 s con
+  θ = 0,5). El LET crece, pero el recorrido O(N²) domina y MPI sigue escalando (3,1×).
+- θ = 0,3 en el mismo caso: 2,02 s con P = 1 y 0,66 s con P = 4 (`comunicacion` 0,16 s).
+- `verify.py --theta 0.3` ajusta solo la tolerancia (crece como θ²).
+
+**Otro criterio** (por ejemplo, distancia al centro geométrico `node_center` en vez del centro de
+masa, que es una de las alternativas anotadas en `accept_cell`): **hay que cambiar los dos lugares**.
+
+```python
+# core_py/traverse.py, en accel_one: dx, dy, dz se usan también para la FUERZA (pair_accel), así que
+# no se tocan; se calcula aparte la distancia al centro geométrico solo para el criterio.
+        dx = tree.node_com[node, 0] - x
+        dy = tree.node_com[node, 1] - y
+        dz = tree.node_com[node, 2] - z
+        cx = tree.node_center[node, 0] - x
+        cy = tree.node_center[node, 1] - y
+        cz = tree.node_center[node, 2] - z
+        if accept_cell(tree.node_half[node], cx * cx + cy * cy + cz * cz, theta):   # antes: dx*dx + ...
+            fx, fy, fz = pair_accel(dx, dy, dz, tree.node_mass[node], eps2)        # sigue en node_com
+
+# mpi/let.py, can_prune:
+d2 = min_dist2_to_box(tree.node_center[node, 0], tree.node_center[node, 1], tree.node_center[node, 2],
+                      box_lo, box_hi)       # antes: node_com
+```
+
+- La **masa puntual** se sigue poniendo en `node_com`. Lo que cambia es solo la distancia con que se
+  decide si se acepta. **Trampa 0:** reemplazar `node_com` por `node_center` en las líneas de `dx`
+  también mueve la masa al centro geométrico, y las fuerzas empeoran aunque el criterio quede bien.
+- **Trampa:** cambiar solo `accept_cell`. Con P = 1 todo da bien (no hay LET) y `verify.py` con P = 1
+  pasa; con P = 4 el LET se poda con el criterio viejo. Por eso siempre hay que comprobar con P > 1 y
+  comparar el error de `verify.py` con P = 1 y con P = 4, como arriba.
+- **Trampa 2:** `traverse.py` es compartido con `python_mp`: el cambio afecta a las dos versiones de
+  Python. OpenMP y CUDA tienen su propia copia (`core_c/traverse.c`, `cuda/traverse_gpu.cuh`).
+
+### 2.2 "Muestren cuánto pesa el LET"
+
+**Dónde:** `mpi/let.py`, `exchange_lets`, justo después del `Alltoall` de los tamaños.
+
+```python
+    comm.Alltoall(send_sizes, recv_sizes)
+    print(f"rank {rank}: envío {send_sizes[:, 0].sum()} nodos y {send_sizes[:, 1].sum()} partículas, "
+          f"recibo {recv_sizes[:, 0].sum()} nodos y {recv_sizes[:, 1].sum()} partículas "
+          f"(tengo {src_pos.shape[0]} partículas)", flush=True)
+```
+
+- El `print` no comunica: no hay riesgo de deadlock aunque esté en todos los procesos. `flush=True`
+  para que no se mezcle el orden de las líneas al final.
+- Imprime una vez por cálculo de fuerzas: correr con `--steps 1` (calentamiento, paso 0 y paso 1).
+- **Medido** (concentrada 20k, P = 4, último cálculo de fuerzas):
+
+  | partición | partículas propias | partículas recibidas en LET | nodos recibidos |
+  |---|---|---|---|
+  | Morton | ~5000 por proceso | **~14.300** (rank 2: 4400) | ~21.900 |
+  | ORB | ~5000 por proceso | **~2.500** | ~5.200 |
+
+  Con Morton, tres de los cuatro procesos reciben casi **todas** las partículas de los demás (14.300 de
+  ~15.000). Explicación probable (no medida): sus dominios son tramos de la curva que se enredan dentro del cúmulo, y casi nada se puede
+  podar. Con ORB las cajas son compactas y reciben 6 veces menos. Explica por qué ORB comunica menos.
+- Las partículas que viajan son las de **hojas** cercanas: las hojas nunca se podan, solo los nodos
+  internos se vuelven pseudo-hojas.
+
+### 2.3 "Hojas con más de una partícula"
+
+**Dónde:** `core_py/tree.py`, `LEAF_SIZE = 1` (es de A, pero lo usa `mpi/`). Ejemplo: `LEAF_SIZE = 8`.
+
+- Árbol con menos nodos: construcción y LET con menos nodos internos. A cambio, cada hoja abierta
+  suma directo sobre hasta 8 partículas, así que suben las interacciones por partícula.
+- El LET **no poda hojas**: con hojas grandes, las hojas cercanas a la frontera mandan más partículas.
+- **Medido** (plummer 200k, P = 4, 3 pasos, alternando los dos valores dos veces):
+
+  | `LEAF_SIZE` | total | recorrido | comunicación | interacciones (rank 0) | error `verify` (mediana) |
+  |---|---|---|---|---|---|
+  | 1 | 4,7–4,8 s | 4,0 s | 0,84–1,02 s | 79 M | 2,9e-3 |
+  | 8 | 5,8–5,9 s | 5,3 s | 0,53–0,59 s | 137 M (+73 %) | 1,7e-3 |
+
+  El LET baja ~40 % (menos nodos internos), pero el recorrido sube más (73 % más interacciones): en
+  total, 22 % más lento, con menos error. Una primera corrida suelta había dado lo contrario (8,4 s con
+  `LEAF_SIZE = 1`): **siempre repetir y alternar** antes de concluir.
+- **Trampa:** también cambia `python_mp`. OpenMP y CUDA no cambian (tienen su propia constante,
+  `BH_LEAF_SIZE` en `core_c/common.h`), así que las cuatro versiones dejan de construir el mismo árbol. Para comparar versiones,
+  cambiarlo en las dos.
+- `verify.py` debe seguir pasando: con hojas más grandes el error baja un poco (más suma directa).
+
+---
+
+## Parte 3: comunicación
+
+> **Probado** el 2026-12-10 sobre `main` (`f35799e`), en la máquina de la demo.
+
+### Todas las llamadas MPI del código
+
+Para responder "¿esta llamada bloquea? ¿cómo se podría trabar?" sin abrir el código:
+
+| Llamada | Dónde | ¿Bloquea? | Cómo se traba |
+|---|---|---|---|
+| `bcast` (N) | `main` | Sí: los demás esperan al rank 0 | Un proceso no la llama |
+| `Allreduce` MIN/MAX | `global_cube` (`partition.py`) | Sí: nadie sale hasta que todos aportan | Un proceso no la llama, o la llama en otro orden |
+| `allgather` + 2 `Allgatherv` | `gather_codes_and_costs` (Morton) y `gather_positions_and_costs` (ORB) | Sí | Ídem; además los conteos deben salir del `allgather` |
+| `Alltoall` + `Alltoallv` | `migrate` | Sí | Ídem; conteos de recepción adivinados (bug 3) |
+| `Allgather` (cajas) | `domain_boxes` (`let.py`) | Sí | Un proceso vacío que hace `return` antes (bug 2) |
+| `Alltoall` + `Alltoallv` (LET) | `exchange_lets` | Sí | Ídem `migrate` |
+| `Barrier` | `main`, antes de medir | Sí: es solo sincronización | Un proceso no la llama |
+| `gather` + `Gatherv` | `gather_rows` (salidas) | La raíz espera a todos; los demás pueden seguir apenas envían | La colectiva dentro de `if rank == 0` (bug 1) |
+| `Reduce` MAX | `max_times` | La raíz espera; los demás, en general, siguen | Orden distinto respecto de otra colectiva (bug 5) |
+| `gather` (carga) | `report_load` | Ídem `gather` | Ídem |
+| `Abort` | `main`, si hay excepción | Termina todos los procesos | — (es la salida de emergencia: sin ella, un proceso con excepción dejaría a los demás colgados) |
+
+**Por qué solo colectivas:** todos los intercambios son "todos con todos" en el mismo punto del
+paso. Una colectiva no puede quedar a medio emparejar mientras todos la llamen en el mismo orden, y
+MPI elige el algoritmo (árbol, anillo). Con punto a punto hay que emparejar a mano cada envío con su
+recepción, y ahí aparecen los bugs 4 y 6.
+
+### 3.1 "Cambien el `Alltoallv` del LET por mensajes punto a punto"
+
+**Dónde:** `mpi/let.py`, `exchange_lets`. Se deja el `Alltoall` de los tamaños (los receptores lo
+necesitan para reservar) y se reemplaza solo el `Alltoallv`. Arriba del archivo: `from mpi4py import MPI`.
+
+```python
+    send_counts = np.array([b.shape[0] for b in buffers], dtype=np.int64)
+    recv_counts = recv_sizes[:, 0] * NODE_COLUMNS + recv_sizes[:, 1] * BODY_COLUMNS
+    recv = np.empty(int(recv_counts.sum()))
+    offsets = np.concatenate(([0], np.cumsum(recv_counts)))
+    requests = []
+    for source in range(n_procs):                        # primero se publican TODAS las recepciones
+        if recv_counts[source] > 0:
+            requests.append(comm.Irecv(recv[offsets[source]:offsets[source + 1]], source=source, tag=7))
+    for dest in range(n_procs):                          # después los envíos, cada uno con su búfer
+        if send_counts[dest] > 0:
+            requests.append(comm.Isend(buffers[dest], dest=dest, tag=7))
+    MPI.Request.Waitall(requests)                        # bloquea hasta que terminan todos
+    # (el resto de la función, desde "received = []", queda igual)
+```
+
+- **¿Bloquea?** `Irecv` e `Isend` no: solo registran la operación y vuelven. `Waitall` sí: espera a
+  que terminen todas. Como cada proceso publica todas sus operaciones **antes** de esperar, nadie espera
+  algo que el otro todavía no publicó: **no hay deadlock**, sin importar el tamaño de los mensajes.
+- **¿Por qué coinciden los envíos con las recepciones?** Porque los dos lados usan los mismos tamaños,
+  que vienen del `Alltoall`: si *i* envía algo a *j*, *j* tiene `recv_counts[i] > 0` y publicó su `Irecv`.
+- **Trampas:**
+  - Un solo búfer reutilizado para todos los `Isend` → bug 6. Aquí cada destino tiene su `buffers[dest]`,
+    que vive hasta el `Waitall`.
+  - Las vistas `recv[a:b]` de cada `Irecv` no se pueden leer hasta después del `Waitall`.
+  - `Send`/`Recv` bloqueantes en lugar de `Isend`/`Irecv` → bug 4 (deadlock con LET grandes).
+- **Cuándo conviene:** si casi todos los pares tienen tamaño 0 (cada proceso solo habla con sus vecinos),
+  el punto a punto evita tocar a todos. **Medido** (plummer 200k, P = 4, 3 pasos, dos corridas):
+  `Alltoallv` 4,60–4,88 s (`comunicacion` 0,76–0,84 s); punto a punto 4,94–5,21 s (0,79–0,85 s). Igual
+  dentro del ruido: con P = 4 todos hablan con todos. `verify` PASA con P = 4 y P = 3 (dos_cumulos).
+- **Comprobar:** `verify.py` con P = 4 y P = 3, y que el error sea el mismo que con P = 1 (parte 2).
+
+### 3.2 "Separen el tiempo de espera del de comunicación"
+
+La fase `comunicacion` hoy junta tres cosas: construir el LET, transferir datos y **esperar** a que el
+proceso más lento llegue a la colectiva (el desbalance). Para separar la espera:
+
+**Dónde:** `mpi/main.py`. Agregar la fase y un `Barrier` al principio de `redistribute`, que es la
+primera colectiva del paso (antes, el recorrido y la integración son locales y ahí se acumula la
+diferencia entre procesos):
+
+```python
+PHASES = ["ordenamiento", "arbol", "recorrido", "integracion", "comunicacion", "espera"]
+
+def redistribute(pos, vel, mass, ids, cost, partition, comm, times):
+    t = time.perf_counter()
+    comm.Barrier()                                  # el más rápido espera aquí al más lento
+    t = add_time(times, "espera", t)
+    origin, size = global_cube(pos, comm)           # Allreduce MIN/MAX
+    ...
+```
+
+- **¿Bloquea?** `Barrier` sí, a todos, hasta que llega el último. Se traba si un proceso no lo llama;
+  aquí lo llaman todos porque `redistribute` la llaman todos.
+- **Cómo leerlo:** `max_times` toma el máximo de cada fase entre procesos. En `espera`, el máximo es
+  la espera del proceso **más rápido**: mide directamente el desbalance. Lo que queda en `comunicacion`
+  es construir el LET y transferir.
+- **Medido** (concentrada 200k, P = 4, 3 pasos): con reparto por costo, `espera` 0,19 s (desbalance
+  1,001); con `cost = 1`, `espera` 0,32 s y `recorrido` del más lento 3,39 s contra 2,93 s (desbalance
+  1,065). `comunicacion` queda igual (1,0 s): la diferencia de reparto se ve en `espera`, no ahí.
+- **Costo:** un `Barrier` más por paso (microsegundos con P ≤ 16 en una máquina).
+- **Trampa:** el CSV de `--timing` gana una fila `espera` y `bench.py` la suma al total. Sirve para la
+  demo, pero el contrato común tiene solo las 5 fases: no se sube a `main` sin acordarlo.
+
+### 3.3 "¿Qué pasa con más procesos que partículas, o con un proceso vacío?"
+
+```bash
+python tools/gen_dist.py --tipo uniforme --n 5 --seed 1 -o data/n5.txt
+mpirun --oversubscribe -n 8 python mpi/main.py --input data/n5.txt --steps 3 --dump-forces /tmp/f.txt
+```
+
+- **Medido:** termina en 0,01 s con 3 de los 8 procesos en 0 partículas (desbalance 1,600, lógico con
+  5 partículas en 8 procesos). Cada colectiva la siguen llamando todos; los vacíos aportan conteos 0.
+- **Dónde está resuelto en el código:**
+  - `domain_boxes`: el vacío aporta la caja `lo = +inf`, `hi = -inf` (bug 2 al revés).
+  - `exchange_lets`: nadie le envía LET al vacío (`lo > hi`) y el vacío no envía (su árbol no tiene masa).
+  - `migrate`, `gather_rows`: los conteos 0 son válidos en las colectivas con `v`.
+- **Para explicar:** P > N no tiene sentido para rendimiento, pero muestra que el código no supone "cada
+  proceso tiene algo". La distribución de la demo puede dejar un proceso casi vacío con ORB o Morton si
+  P es grande.
+
+---
+
 ## Parte 4: encontrar el bug con papel y lápiz
 
 En la sustentación dan un fragmento de MPI con un deadlock o una condición de carrera y hay que
@@ -198,8 +440,15 @@ def domain_boxes(pos, comm):
 - **Por qué las pruebas no lo ven:** con el reparto por costo, cada proceso recibe partículas. Pasa con
   P > N (por ejemplo `mpirun -n 8` con 5 partículas) o con una distribución donde un corte deja un
   proceso vacío.
-- **Síntoma:** se cuelga en el primer cálculo de fuerzas (el del calentamiento), pero solo con ciertas entradas. Es el peor tipo de
-  bug para la demo, porque la distribución de la demo es desconocida.
+- **Síntoma en nuestro programa** (probado con P = 8 y N = 5): no se cuelga. El proceso vacío falla
+  en la línea siguiente de `exchange_lets` (`boxes[dest, :3]` con `boxes = None`:
+  `TypeError: 'NoneType' object is not subscriptable`), y el `try/except` con `Abort` de `main.py`
+  termina a todos en ~5 s con el error a la vista. Con P = 4 y N = 2000, `verify` PASA: el bug no se ve.
+- **Si el proceso vacío no fallara** (por ejemplo, `if src_pos.shape[0] == 0: return []` al principio de
+  `exchange_lets`, que se salta las tres colectivas): **se cuelga sin mostrar nada**. Probado: lo cortó
+  `timeout` a los 45 s. Es el peor tipo de bug para la demo, porque depende de la distribución.
+- **Lección:** el `Abort` de `main.py` convierte muchos deadlocks en errores visibles, pero solo si
+  algún proceso lanza una excepción. Un proceso que se salta una colectiva sin fallar no lo activa.
 - **Corrección:** el proceso vacío **también** llama al `Allgather` y aporta una caja vacía
   (`lo = +inf`, `hi = -inf`), que es lo que hace el código real. Los demás ven `lo > hi` y no le
   envían LET.
@@ -275,9 +524,11 @@ def domain_boxes_ring(mine, comm):
   su `Recv` (**protocolo rendezvous**). Pero el receptor también está en su `Send`: nadie llega al
   `Recv`, y es una espera circular.
 - **Por qué es traicionero:** con las cajas funciona siempre. El mismo código se cuelga cuando el
-  mensaje pasa el límite eager, que depende de la implementación y del canal (unos KB; se mide en la
-  receta del final). Es un bug que **depende de N**: pasa las pruebas con N pequeño y se cuelga en la
-  demo.
+  mensaje pasa el límite eager, que depende de la implementación y del canal. **Medido en la máquina
+  de la demo** (Open MPI, P = 4, memoria compartida): con 3.840 bytes (480 `float64`) termina, con
+  4.096 bytes (512 `float64`) se cuelga. El límite son ~4 KB: **las cajas (48 bytes) pasan siempre; un
+  LET (miles de nodos × 12 columnas) se cuelga siempre.** Es un bug que **depende del tamaño**: pasa las
+  pruebas con datos chicos y se cuelga en la demo. Ver "Reproducir el bug 4" abajo.
 - **Correcciones:**
   - `comm.Sendrecv(current, dest=right, recvbuf=incoming, source=left)`: MPI hace el envío y la
     recepción juntos y no puede trabarse.
@@ -368,14 +619,48 @@ está mal?
 
 </details>
 
+### Reproducir el bug 4 en vivo
+
+Programa mínimo de 12 líneas (por ejemplo `/tmp/anillo.py`) para mostrar el deadlock y su corrección:
+
+```python
+import sys
+import numpy as np
+from mpi4py import MPI
+
+comm = MPI.COMM_WORLD
+rank, n_procs = comm.Get_rank(), comm.Get_size()
+n = int(sys.argv[1])                                      # float64 por mensaje
+current = np.full(n, float(rank))
+incoming = np.empty(n)
+comm.Send(current, dest=(rank + 1) % n_procs, tag=1)      # bloqueante
+comm.Recv(incoming, source=(rank - 1) % n_procs, tag=1)
+if rank == 0:
+    print(f"terminó con {n} float64 ({8 * n} bytes)", flush=True)
+```
+
+```bash
+timeout 15 mpirun -n 4 python /tmp/anillo.py 480    # 3840 B: termina (eager)
+timeout 15 mpirun -n 4 python /tmp/anillo.py 512    # 4096 B: se cuelga, timeout lo corta (código 124)
+```
+
+**Corrección:** cambiar las dos líneas de `Send`/`Recv` por una sola:
+
+```python
+comm.Sendrecv(current, dest=(rank + 1) % n_procs, sendtag=1,
+              recvbuf=incoming, source=(rank - 1) % n_procs, recvtag=1)
+```
+
+Probado: con `Sendrecv` termina con 512 `float64` y con 1.048.576 (8 MB).
+
 ### Resumen de los 6 bugs
 
 | Bug | Tipo | Síntoma | Regla |
 |---|---|---|---|
 | 1. Salida solo en el rank 0 | Deadlock (colectiva) | Se cuelga tras el paso 0 con `--dump-forces` | Nada de comunicación dentro de `if rank == 0` |
-| 2. Proceso sin partículas | Deadlock (colectiva) | Se cuelga solo con ciertas entradas | Nada de `return` antes de una colectiva por datos locales |
+| 2. Proceso sin partículas | Deadlock (colectiva) | Se cuelga solo con ciertas entradas (en nuestro código, `TypeError` + `Abort`) | Nada de `return` antes de una colectiva por datos locales |
 | 3. Conteos adivinados | Conteos cruzados | `MPI_ERR_TRUNCATE` o fuerzas basura | Los conteos de recepción se comunican (`Alltoall`) |
-| 4. Anillo `Send`/`Recv` | Deadlock (punto a punto) | Se cuelga solo con mensajes grandes | `Sendrecv` o `Isend` + `Recv` + `Wait` |
+| 4. Anillo `Send`/`Recv` | Deadlock (punto a punto) | Se cuelga con mensajes de más de ~4 KB | `Sendrecv` o `Isend` + `Recv` + `Wait` |
 | 5. Colectivas en otro orden | Deadlock (colectiva) | Se cuelga o datos mezclados | Mismas colectivas, mismo orden, en todos |
 | 6. Búfer reutilizado con `Isend` | Carrera de datos | Fuerzas mal y distintas en cada corrida | El búfer es de MPI hasta el `Wait` |
 
