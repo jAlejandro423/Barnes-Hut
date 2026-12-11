@@ -84,7 +84,7 @@ en 100 pasos. Con $\theta=0$ el error es $\sim\num{1e-15}$: la suma directa exac
 \begin{table}[h]
 \centering\small
 \caption{Mediana del error relativo de las fuerzas ($N=\num{5000}$, $P=4$, $\theta=0{,}5$, 100 pasos;
-límite \num{2.5e-2}). Las 8 configuraciones pasan fuerzas y energía en todas las distribuciones
+límite \num{2.5e-2}). Las 7 configuraciones pasan fuerzas y energía en todas las distribuciones
 (\code{results/verificacion.csv}); deriva máxima de energía \num{1.9e-4}. *Concentrada con $\Delta t=10^{-7}$.}
 \label{tab:verif}
 \begin{tabular}{lcccc}
@@ -98,10 +98,12 @@ MPI ORB    & \num{3.28e-3} & \num{3.32e-3} & \num{3.45e-3} & \num{1.07e-2} \\
 \end{tabular}
 \end{table}
 
-Seis configuraciones dan exactamente el mismo error, porque construyen el mismo árbol y lo recorren
+Cinco configuraciones dan exactamente el mismo error, porque construyen el mismo árbol y lo recorren
 en el mismo orden (el CUDA usa el árbol de \code{core\_c}, en FP64). MPI difiere un poco porque cada
-proceso recibe pseudo-hojas podadas (el LET). El error con $P=1$ y con $P=4$ es el mismo, así que el
-paralelismo no agrega error.
+proceso arma su propio árbol con sus partículas: las celdas que se aceptan son otras que en el árbol
+global. El LET no agrega error, porque el receptor obtiene lo mismo que si recorriera el árbol del
+otro proceso; en concentrada el error es prácticamente igual con el árbol global (\num{1.37e-2}) y
+con Morton y $P=4$ (\num{1.36e-2}).
 
 \textbf{Concentrada y el paso de tiempo.} Con $\Delta t=10^{-3}$, la energía de \emph{concentrada}
 falla en todas las versiones por igual (deriva $\approx 6$), aunque las fuerzas pasan. La nube densa
@@ -151,8 +153,8 @@ El reparto por costo baja el desbalance en concentrada (\num{20000}, $P=4$) de 1
 usan colectivas, llamadas en el mismo orden por todos, también por los procesos vacíos (con
 conteos 0); así no puede quedar una comunicación a medio emparejar. \textbf{Morton contra ORB:} los
 dos quedan balanceados (desbalance $\le 1{,}004$). ORB comunica menos porque sus cajas son compactas,
-pero hace 17\,\% más interacciones (92 contra 79 millones por proceso, $P=4$): sus cortes parten
-celdas del octree, que llegan en pedazos en varios LET. Con $P\le 8$ en una máquina pesa más el
+pero hace 17\,\% más interacciones (92 contra 79 millones por proceso, $P=4$), probablemente porque sus
+cortes parten celdas del octree, que llegan en pedazos en varios LET (hipótesis que no medimos). Con $P\le 8$ en una máquina pesa más el
 cálculo, y Morton gana.
 
 \subsection{C con OpenMP}
