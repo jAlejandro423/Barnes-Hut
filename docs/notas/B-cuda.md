@@ -38,7 +38,39 @@ anota las suyas en `C-cuda.md` (construcción del árbol en GPU); aquí va lo m�
 - **TDR de Windows:** un kernel que dura más de 2 s lo mata el sistema operativo. Con FP64 y N = 200.000
   en la 1650 (y mucho más con `compute-sanitizer`), el recorrido puede pasar ese límite. Por eso, en
   local se prueba con N pequeño (2.000 a 5.000, lo que usa `verify.py`) y se mide N grande en Colab,
-  que no tiene ese límite.
+  que no tiene ese límite. **Medido el 2026-12-10: en este portátil no se aplica mientras la 1650 no
+  maneje una pantalla** (ver la sección siguiente).
+
+## TDR medido en la GTX 1650, para la demo (2026-12-10)
+
+La demo es en este portátil, la única GPU del grupo. Pregunta: ¿hasta qué θ y N aguanta `cuda/bh` antes
+de que Windows mate el kernel (TDR, 2 s)?
+
+- `TdrDelay` no está en el registro (`HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers`): rige el
+  valor por defecto de Windows, 2 s.
+- Recorrido por paso (`cuda/bh --arbol cpu`, diferencia entre `--steps 3` y `--steps 1`, dividida entre 2;
+  incluye las copias):
+
+  | caso | interacciones por partícula | recorrido por paso |
+  |---|---|---|
+  | plummer 200k, θ = 0,5 | 1.578 | 0,39 s |
+  | plummer 200k, θ = 0,3 | 5.523 | 1,57 s |
+  | plummer 200k, θ = 0,2 | 14.449 | **4,68 s** |
+  | concentrada 200k, θ = 0,5 | 1.190 | 0,33 s |
+  | concentrada 200k, θ = 0,2 | 9.251 | **2,93 s** |
+  | uniforme 20k, θ = 0 | 20.000 | 0,32 s |
+  | uniforme 50k, θ = 0 | 50.000 | 1,85 s |
+
+- **Los dos casos de más de 2 s terminaron bien**, sin corte ni reinicio del driver. Causa probable:
+  `nvidia-smi` da `Display Active: Disabled`; el portátil tiene gráficos híbridos, la pantalla la maneja
+  la GPU integrada y la 1650 solo calcula. Windows no vigila igual a una GPU que no dibuja la pantalla.
+- **Riesgo para la demo:** en muchos portátiles el HDMI sale directo de la GPU NVIDIA. Con un proyector
+  conectado, la 1650 pasaría a manejar una pantalla y el límite de 2 s podría aplicarse. **Sin probar
+  todavía:** conectar un monitor por HDMI, mirar si `Display Active` cambia a `Enabled` y repetir plummer
+  200k con θ = 0,2.
+- **Regla segura si se proyecta por HDMI:** con N = 200.000, θ ≥ 0,3 (1,6 s por paso); con θ = 0 (suma
+  directa), N ≤ 50.000. Si piden algo más exigente, bajar N. El tiempo crece con las interacciones
+  (θ = 0,2 cuesta ~9 veces lo de θ = 0,5 en plummer), así que se estima con la columna de interacciones.
 
 ## Decisiones
 
