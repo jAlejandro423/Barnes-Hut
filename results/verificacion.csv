@@ -1,26 +1,26 @@
-version,comando,datos,N,theta,P,pasos,dt,mediana,lim_mediana,p99,lim_p99,e0_dif,deriva,lim_deriva,resultado
-cmd,python python_mp/main.py --strategy shared,uniforme,5000,0.5,4,100,0.001,3.327e-03,2.50e-02,1.802e-02,6.25e-02,9.683e-14,1.269e-05,1e-03,PASA
-cmd,python python_mp/main.py --strategy local,uniforme,5000,0.5,4,100,0.001,3.327e-03,2.50e-02,1.802e-02,6.25e-02,9.683e-14,1.269e-05,1e-03,PASA
-cmd,mpirun --oversubscribe -n 4 python mpi/main.py --partition morton,uniforme,5000,0.5,4,100,0.001,3.356e-03,2.50e-02,1.839e-02,6.25e-02,9.683e-14,1.312e-05,1e-03,PASA
-cmd,mpirun --oversubscribe -n 4 python mpi/main.py --partition orb,uniforme,5000,0.5,4,100,0.001,3.275e-03,2.50e-02,1.768e-02,6.25e-02,1.383e-13,1.400e-05,1e-03,PASA
-omp,,uniforme,5000,0.5,4,100,0.001,3.327e-03,2.50e-02,1.802e-02,6.25e-02,2.562e-14,1.269e-05,1e-03,PASA
-cmd,python python_mp/main.py --strategy shared,plummer,5000,0.5,4,100,0.001,2.138e-03,2.50e-02,1.484e-02,6.25e-02,1.784e-15,4.945e-06,1e-03,PASA
-cmd,python python_mp/main.py --strategy local,plummer,5000,0.5,4,100,0.001,2.138e-03,2.50e-02,1.484e-02,6.25e-02,1.784e-15,4.945e-06,1e-03,PASA
-cmd,mpirun --oversubscribe -n 4 python mpi/main.py --partition morton,plummer,5000,0.5,4,100,0.001,2.122e-03,2.50e-02,1.465e-02,6.25e-02,1.784e-15,4.897e-06,1e-03,PASA
-cmd,mpirun --oversubscribe -n 4 python mpi/main.py --partition orb,plummer,5000,0.5,4,100,0.001,3.321e-03,2.50e-02,1.335e-02,6.25e-02,1.153e-13,4.219e-06,1e-03,PASA
-omp,,plummer,5000,0.5,4,100,0.001,2.138e-03,2.50e-02,1.484e-02,6.25e-02,6.460e-14,4.945e-06,1e-03,PASA
-cmd,python python_mp/main.py --strategy shared,dos_cumulos,5000,0.5,4,100,0.001,2.390e-03,2.50e-02,1.414e-02,6.25e-02,1.377e-13,1.783e-04,1e-03,PASA
-cmd,python python_mp/main.py --strategy local,dos_cumulos,5000,0.5,4,100,0.001,2.390e-03,2.50e-02,1.414e-02,6.25e-02,1.377e-13,1.783e-04,1e-03,PASA
-cmd,mpirun --oversubscribe -n 4 python mpi/main.py --partition morton,dos_cumulos,5000,0.5,4,100,0.001,2.394e-03,2.50e-02,1.415e-02,6.25e-02,1.377e-13,1.857e-04,1e-03,PASA
-cmd,mpirun --oversubscribe -n 4 python mpi/main.py --partition orb,dos_cumulos,5000,0.5,4,100,0.001,3.453e-03,2.50e-02,1.361e-02,6.25e-02,2.840e-14,1.857e-04,1e-03,PASA
-omp,,dos_cumulos,5000,0.5,4,100,0.001,2.390e-03,2.50e-02,1.414e-02,6.25e-02,5.038e-14,1.783e-04,1e-03,PASA
-cmd,python python_mp/main.py --strategy shared,concentrada,5000,0.5,4,100,0.001,1.371e-02,2.50e-02,1.803e-02,6.25e-02,1.699e-13,5.997e+00,1e-03,FALLA
-cmd,python python_mp/main.py --strategy local,concentrada,5000,0.5,4,100,0.001,1.371e-02,2.50e-02,1.803e-02,6.25e-02,1.699e-13,5.997e+00,1e-03,FALLA
-cmd,mpirun --oversubscribe -n 4 python mpi/main.py --partition morton,concentrada,5000,0.5,4,100,0.001,1.361e-02,2.50e-02,1.798e-02,6.25e-02,1.699e-13,5.996e+00,1e-03,FALLA
-cmd,mpirun --oversubscribe -n 4 python mpi/main.py --partition orb,concentrada,5000,0.5,4,100,0.001,1.065e-02,2.50e-02,1.364e-02,6.25e-02,2.113e-13,5.964e+00,1e-03,FALLA
-omp,,concentrada,5000,0.5,4,100,0.001,1.371e-02,2.50e-02,1.803e-02,6.25e-02,1.838e-13,5.997e+00,1e-03,FALLA
-cmd,python python_mp/main.py --strategy shared,concentrada,5000,0.5,4,100,1e-07,1.371e-02,2.50e-02,1.803e-02,6.25e-02,1.699e-13,2.719e-05,1e-03,PASA
-cmd,python python_mp/main.py --strategy local,concentrada,5000,0.5,4,100,1e-07,1.371e-02,2.50e-02,1.803e-02,6.25e-02,1.699e-13,2.719e-05,1e-03,PASA
-cmd,mpirun --oversubscribe -n 4 python mpi/main.py --partition morton,concentrada,5000,0.5,4,100,1e-07,1.361e-02,2.50e-02,1.798e-02,6.25e-02,1.699e-13,2.719e-05,1e-03,PASA
-cmd,mpirun --oversubscribe -n 4 python mpi/main.py --partition orb,concentrada,5000,0.5,4,100,1e-07,1.065e-02,2.50e-02,1.364e-02,6.25e-02,2.113e-13,2.024e-05,1e-03,PASA
-omp,,concentrada,5000,0.5,4,100,1e-07,1.371e-02,2.50e-02,1.803e-02,6.25e-02,1.839e-13,2.719e-05,1e-03,PASA
+version,variante,comando,datos,N,theta,P,pasos,dt,mediana,lim_mediana,p99,lim_p99,e0_dif,deriva,lim_deriva,resultado
+mp,--strategy shared,,uniforme,5000,0.5,4,100,0.001,3.327e-03,2.50e-02,1.802e-02,6.25e-02,9.683e-14,1.269e-05,1e-03,PASA
+mp,--strategy local,,uniforme,5000,0.5,4,100,0.001,3.327e-03,2.50e-02,1.802e-02,6.25e-02,9.683e-14,1.269e-05,1e-03,PASA
+mpi,--partition morton,,uniforme,5000,0.5,4,100,0.001,3.356e-03,2.50e-02,1.839e-02,6.25e-02,9.683e-14,1.312e-05,1e-03,PASA
+mpi,--partition orb,,uniforme,5000,0.5,4,100,0.001,3.275e-03,2.50e-02,1.768e-02,6.25e-02,1.383e-13,1.400e-05,1e-03,PASA
+omp,,,uniforme,5000,0.5,4,100,0.001,3.327e-03,2.50e-02,1.802e-02,6.25e-02,2.562e-14,1.269e-05,1e-03,PASA
+mp,--strategy shared,,plummer,5000,0.5,4,100,0.001,2.138e-03,2.50e-02,1.484e-02,6.25e-02,1.784e-15,4.945e-06,1e-03,PASA
+mp,--strategy local,,plummer,5000,0.5,4,100,0.001,2.138e-03,2.50e-02,1.484e-02,6.25e-02,1.784e-15,4.945e-06,1e-03,PASA
+mpi,--partition morton,,plummer,5000,0.5,4,100,0.001,2.122e-03,2.50e-02,1.465e-02,6.25e-02,1.784e-15,4.897e-06,1e-03,PASA
+mpi,--partition orb,,plummer,5000,0.5,4,100,0.001,3.321e-03,2.50e-02,1.335e-02,6.25e-02,1.153e-13,4.219e-06,1e-03,PASA
+omp,,,plummer,5000,0.5,4,100,0.001,2.138e-03,2.50e-02,1.484e-02,6.25e-02,6.460e-14,4.945e-06,1e-03,PASA
+mp,--strategy shared,,dos_cumulos,5000,0.5,4,100,0.001,2.390e-03,2.50e-02,1.414e-02,6.25e-02,1.377e-13,1.783e-04,1e-03,PASA
+mp,--strategy local,,dos_cumulos,5000,0.5,4,100,0.001,2.390e-03,2.50e-02,1.414e-02,6.25e-02,1.377e-13,1.783e-04,1e-03,PASA
+mpi,--partition morton,,dos_cumulos,5000,0.5,4,100,0.001,2.394e-03,2.50e-02,1.415e-02,6.25e-02,1.377e-13,1.857e-04,1e-03,PASA
+mpi,--partition orb,,dos_cumulos,5000,0.5,4,100,0.001,3.453e-03,2.50e-02,1.361e-02,6.25e-02,2.840e-14,1.857e-04,1e-03,PASA
+omp,,,dos_cumulos,5000,0.5,4,100,0.001,2.390e-03,2.50e-02,1.414e-02,6.25e-02,5.038e-14,1.783e-04,1e-03,PASA
+mp,--strategy shared,,concentrada,5000,0.5,4,100,0.001,1.371e-02,2.50e-02,1.803e-02,6.25e-02,1.699e-13,5.997e+00,1e-03,FALLA
+mp,--strategy local,,concentrada,5000,0.5,4,100,0.001,1.371e-02,2.50e-02,1.803e-02,6.25e-02,1.699e-13,5.997e+00,1e-03,FALLA
+mpi,--partition morton,,concentrada,5000,0.5,4,100,0.001,1.361e-02,2.50e-02,1.798e-02,6.25e-02,1.699e-13,5.996e+00,1e-03,FALLA
+mpi,--partition orb,,concentrada,5000,0.5,4,100,0.001,1.065e-02,2.50e-02,1.364e-02,6.25e-02,2.113e-13,5.964e+00,1e-03,FALLA
+omp,,,concentrada,5000,0.5,4,100,0.001,1.371e-02,2.50e-02,1.803e-02,6.25e-02,1.838e-13,5.997e+00,1e-03,FALLA
+mp,--strategy shared,,concentrada,5000,0.5,4,100,1e-07,1.371e-02,2.50e-02,1.803e-02,6.25e-02,1.699e-13,2.719e-05,1e-03,PASA
+mp,--strategy local,,concentrada,5000,0.5,4,100,1e-07,1.371e-02,2.50e-02,1.803e-02,6.25e-02,1.699e-13,2.719e-05,1e-03,PASA
+mpi,--partition morton,,concentrada,5000,0.5,4,100,1e-07,1.361e-02,2.50e-02,1.798e-02,6.25e-02,1.699e-13,2.719e-05,1e-03,PASA
+mpi,--partition orb,,concentrada,5000,0.5,4,100,1e-07,1.065e-02,2.50e-02,1.364e-02,6.25e-02,2.113e-13,2.024e-05,1e-03,PASA
+omp,,,concentrada,5000,0.5,4,100,1e-07,1.371e-02,2.50e-02,1.803e-02,6.25e-02,1.839e-13,2.719e-05,1e-03,PASA

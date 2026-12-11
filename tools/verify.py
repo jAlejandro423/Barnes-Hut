@@ -6,6 +6,7 @@ Uso:
     python tools/verify.py --version mp --theta 0          # θ = 0 debe dar la suma directa exacta
     python tools/verify.py --cmd "python mi_prueba.py" --n 2000
     python tools/verify.py --version omp --workers 4 --tipo plummer --resumen results/verificacion.csv
+    python tools/verify.py --version mpi --variante "--partition orb" --workers 4
 
 Pasos:
   1. Genera la distribución (o usa --input) en data/verify/.
@@ -93,8 +94,9 @@ def output_name(args):
     pisarse. Con --cmd se agregan 6 caracteres de un hash del comando: así "mpi/main.py --partition
     morton" y "... --partition orb" con el mismo P tampoco se pisan."""
     version = args.version or "cmd"
-    if args.cmd:
-        version += "_" + hashlib.sha1(args.cmd.encode()).hexdigest()[:6]
+    extra = (args.cmd or "") + args.variante
+    if extra:
+        version += "_" + hashlib.sha1(extra.encode()).hexdigest()[:6]
     if args.input:
         data_name = os.path.splitext(os.path.basename(args.input))[0]
     else:
@@ -108,6 +110,7 @@ def build_command(args, input_path, forces_path, energy_path):
         base = shlex.split(args.cmd)
     else:
         base = [part.replace("{P}", str(args.workers)) for part in VERSION_COMMANDS[args.version]]
+    base = base + shlex.split(args.variante)
     common = [
         "--input", input_path,
         "--steps", str(args.steps),
@@ -175,7 +178,7 @@ def check_energy(log, e0_ref, steps):
     return e0_ok and drift_ok, {"e0_dif": e0_error, "deriva": drift.max()}
 
 
-SUMMARY_COLUMNS = ["version", "comando", "datos", "N", "theta", "P", "pasos", "dt",
+SUMMARY_COLUMNS = ["version", "variante", "comando", "datos", "N", "theta", "P", "pasos", "dt",
                    "mediana", "lim_mediana", "p99", "lim_p99", "e0_dif", "deriva", "lim_deriva", "resultado"]
 
 
@@ -187,8 +190,10 @@ def write_summary(path, args, n, numbers, passed):
     else:
         data_name = args.tipo
     row = {
-        "version": args.version or "cmd", "comando": args.cmd or "", "datos": data_name, "N": n,
-        "theta": args.theta, "P": args.workers, "pasos": args.steps, "dt": args.dt,
+        "version": args.version or "cmd", "variante": args.variante, "comando": args.cmd or "",
+        "datos": data_name, "N": n, "theta": args.theta,
+        "P": "" if args.version == "cuda" else args.workers,     # en CUDA --workers no significa nada
+        "pasos": args.steps, "dt": args.dt,
         "lim_mediana": f"{median_tol:.2e}", "lim_p99": f"{p99_tol:.2e}", "lim_deriva": f"{ENERGY_DRIFT_TOL:.0e}",
         "resultado": "PASA" if passed else "FALLA",
     }
@@ -206,6 +211,8 @@ def write_summary(path, args, n, numbers, passed):
 def main():
     parser = argparse.ArgumentParser(description="Verifica una versión contra la suma directa O(N²).")
     parser.add_argument("--version", choices=sorted(VERSION_COMMANDS), help="versión a verificar")
+    parser.add_argument("--variante", default="",
+                        help="argumentos extra para la versión, p. ej. \"--strategy local\" o \"--partition orb\"")
     parser.add_argument("--cmd", help="comando propio para lanzar la versión (reemplaza la tabla)")
     parser.add_argument("--workers", type=int, default=2, help="procesos o hilos de la versión")
     parser.add_argument("--input", help="archivo de entrada; si no se da, se genera con --tipo/--n/--seed")
