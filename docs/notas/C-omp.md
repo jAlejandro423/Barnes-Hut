@@ -85,10 +85,40 @@ El 2026-11-26 se repitió con las otras dos distribuciones (N=20000, 20 pasos, �
 En ambas, `arbol` vuelve a empeorar con P=8 (0.12-0.13 s contra 0.06 s con P=4): el límite está en
 la sobrecarga de la construcción paralela, no en el reparto por costo del recorrido.
 
+## Escalado medido con `bench.py` (2026-12-10, mediana de 3 corridas)
+
+Repetición de los tres escalados con el `bench.py` de A (N=20000, 20 pasos, θ=0.5, P=1,2,4,8); los
+CSV pasan al esquema nuevo con `variante`, `tipo` y `rep`. Totales por paso (mediana):
+
+| archivo | P=1 | P=2 | P=4 | P=8 | speedup P=4 / P=8 |
+| --- | --- | --- | --- | --- | --- |
+| `results/omp_escalado.csv` (uniforme) | 2.374 | 1.469 | 1.154 | 1.619 | 2.06 / 1.47 |
+| `results/omp_plummer.csv` | 6.413 | 4.229 | 3.250 | 3.588 | 1.97 / 1.79 |
+| `results/omp_dos_cumulos.csv` | 5.656 | 2.970 | 2.037 | 1.914 | 2.78 / 2.96 |
+
+Desglose de las dos fases que mandan (segundos por paso, mediana):
+
+| caso | fase | P=1 | P=2 | P=4 | P=8 |
+| --- | --- | --- | --- | --- | --- |
+| uniforme | recorrido | 0.111 | 0.066 | 0.048 | 0.041 |
+| uniforme | arbol | 0.005 | 0.004 | 0.005 | **0.032** |
+| plummer | recorrido | 0.312 | 0.202 | 0.140 | 0.107 |
+| plummer | arbol | 0.005 | 0.005 | 0.014 | **0.056** |
+| dos_cumulos | recorrido | 0.273 | 0.141 | 0.093 | 0.076 |
+| dos_cumulos | arbol | 0.006 | 0.004 | 0.004 | **0.013** |
+
+Se confirma el patrón de la medición anterior: el recorrido escala hasta P=8 (2.7× / 2.9× / 3.6×
+contra P=1), pero `arbol` se desborda con 8 hilos en 4 núcleos físicos: de P=4 a P=8 crece ×6.3
+(uniforme), ×4.0 (plummer) y ×3.1 (dos_cumulos). En uniforme y plummer eso tira el total (P=8 queda
+peor que P=4); en `dos_cumulos` el recorrido gana más de lo que pierde `arbol` y P=8 sigue siendo el
+mejor. Los tiempos absolutos son mayores que el 2026-11-26 (esa medición era de una sola corrida bajo
+otra carga de máquina; ahora es mediana de 3 con `bench.py`), pero la forma de las curvas es la misma.
+
 ## Pendiente
 
-- Repetir los tres escalados con `bench.py` cuando A lo termine (los CSV ya están medidos con `--timing`).
-- Probar CUDA en Colab T4.
+- Sin pendientes en OpenMP: los tres escalados se repitieron con `bench.py` el 2026-12-10 (arriba) y
+  la primera sesión en Colab T4 (etapa 1) quedó registrada en `B-cuda.md`. La etapa 2 de CUDA (árbol
+  en GPU) sigue pendiente de T4 en `C-cuda.md`.
 
 ## Revisión de ramas de B (2026-11-26, solo lectura)
 
