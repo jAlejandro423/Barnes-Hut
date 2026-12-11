@@ -76,7 +76,7 @@ Archivo de texto con N filas y 7 columnas: `x y z vx vy vz m`.
 
 ## Resultados y documentación
 
-- `results/verificacion.csv`: las 8 configuraciones (mp shared/local, MPI Morton/ORB, OpenMP,
+- `results/verificacion.csv`: las 7 configuraciones (mp shared/local, MPI Morton/ORB, OpenMP,
   CUDA con árbol en CPU/GPU) pasan `verify.py` en las cuatro distribuciones.
 - `results/bench_*.csv`: escalado por fase (máquina de la demo: i5-10300H, 4 núcleos / 8 hilos;
   CUDA en una T4). `results/throughput/`: copias independientes para medir el techo del hardware.
