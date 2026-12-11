@@ -49,6 +49,37 @@ def direct_accelerations(pos, mass, eps):
     return acc
 
 
+@njit
+def direct_accelerations_sample(pos, mass, eps, targets):
+    """Igual que direct_accelerations, pero solo para las partículas de `targets` (int64[M]), cada una
+    contra las N. Cuesta M·N en vez de N²: con M = 500 y N = 200.000 son 10⁸ pares (segundos), así se
+    puede comprobar una versión con el N completo (tools/demo.py). Devuelve acc float64[M,3]."""
+    n = pos.shape[0]
+    eps2 = eps * eps
+    acc = np.zeros((targets.shape[0], 3))
+    for t in range(targets.shape[0]):
+        i = targets[t]
+        ax = 0.0
+        ay = 0.0
+        az = 0.0
+        for j in range(n):
+            dx = pos[j, 0] - pos[i, 0]
+            dy = pos[j, 1] - pos[i, 1]
+            dz = pos[j, 2] - pos[i, 2]
+            r2 = dx * dx + dy * dy + dz * dz + eps2
+            r3 = r2 * np.sqrt(r2)
+            if r3 == 0.0:
+                continue                               # regla común: par saltado
+            factor = mass[j] / r3
+            ax += factor * dx
+            ay += factor * dy
+            az += factor * dz
+        acc[t, 0] = ax
+        acc[t, 1] = ay
+        acc[t, 2] = az
+    return acc
+
+
 def direct_kinetic_energy(vel, mass):
     """K = Σ ½ m v²."""
     return 0.5 * float(np.sum(mass * np.sum(vel * vel, axis=1)))
