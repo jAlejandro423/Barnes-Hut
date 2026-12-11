@@ -35,3 +35,11 @@ data/*
 # Binario de CUDA
 cuda/bh
 cuda/experimento_warps
+
+# LaTeX: archivos auxiliares del informe (el PDF sí se versiona)
+docs/informe/*.aux
+docs/informe/*.log
+docs/informe/*.out
+docs/informe/*.fls
+docs/informe/*.fdb_latexmk
+docs/informe/*.synctex.gz

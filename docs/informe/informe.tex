@@ -1,0 +1,307 @@
+% Informe final del proyecto Barnes-Hut (máximo 6 páginas).
+% Compilar desde esta carpeta:  latexmk -pdf informe.tex     (limpiar: latexmk -c)
+% Todo número sale de un CSV de results/: máquina de la demo (i5-10300H) salvo CUDA (T4 de Colab).
+\documentclass[10pt,a4paper]{article}
+
+\usepackage[spanish,es-nodecimaldot,es-noshorthands]{babel}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[margin=1.9cm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{siunitx}
+\usepackage{amsmath}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+
+% Notación numérica en español: coma decimal, punto de miles, 2,7 · 10⁻⁵
+\sisetup{output-decimal-marker={,}, group-separator={.}, group-minimum-digits=4,
+         exponent-product=\cdot, retain-zero-exponent=false}
+\graphicspath{{../../results/}}
+\setlist{nosep, leftmargin=*}
+\setlength{\parskip}{0.35em}
+\setlength{\parindent}{0pt}
+
+\newcommand{\code}[1]{\texttt{#1}}
+% PUNTO DE MODIFICACIÓN: nombres completos de los integrantes
+\newcommand{\autorA}{Alejandro Betancourth}
+\newcommand{\autorB}{Jesús}
+\newcommand{\autorC}{Nicolás}
+
+\title{\vspace{-1.2cm}Barnes-Hut paralelo en cuatro versiones:\\multiprocessing, MPI, OpenMP y CUDA}
+\author{\autorA\ (A), \autorB\ (B) y \autorC\ (C)\\[2pt]
+        \small Programación Concurrente, Paralela y Distribuida ·
+        \url{https://github.com/jAlejandro423/Barnes-Hut}}
+\date{\small Diciembre de 2026}
+
+\begin{document}
+\maketitle
+\vspace{-0.6cm}
+
+% ---------------------------------------------------------------------------------------------
+\section{Problema y diseño común}
+
+Simulamos $N$ cuerpos (de \num{20000} a \num{200000}) con $G=1$, fuerza suavizada
+$\mathbf{F}_{ij} = m_i m_j (\mathbf{r}_j-\mathbf{r}_i)/(|\mathbf{r}_j-\mathbf{r}_i|^2+\varepsilon^2)^{3/2}$
+e integrador leapfrog \emph{kick-drift-kick}. Barnes-Hut agrupa las partículas en un octree y acepta
+una celda como masa puntual en su centro de masa si $(2h)^2 < \theta^2 d^2$, con $2h$ el lado de la
+celda y $d$ la distancia al centro de masa; así el costo baja de $O(N^2)$ a $O(N\log N)$, y
+$\theta=0$ reproduce la suma directa. Usamos $\theta=0{,}5$, $\varepsilon=10^{-3}$ y $\Delta t=10^{-3}$.
+
+Las cuatro versiones comparten el mismo diseño del árbol, en dos núcleos equivalentes:
+\code{core\_py} (NumPy + Numba) para multiprocessing y MPI, y \code{core\_c} para OpenMP y CUDA.
+\begin{enumerate}
+  \item En cada paso se calcula la caja contenedora y un código de Morton de 63 bits por partícula
+        (21 por eje), y se ordenan las partículas por ese código.
+  \item El octree se construye desde el orden de Morton: cada nodo cubre un rango contiguo de
+        partículas ordenadas, y las hojas tienen una sola, salvo a profundidad 21 (partículas casi
+        coincidentes, que la demo puede traer).
+  \item El árbol vive en 9 arreglos planos (\code{node\_center}, \code{node\_mass}, \code{node\_com},
+        \dots, \code{node\_next}), con los mismos nombres en Python y C. \code{node\_next} es un
+        puntero de salto: el recorrido no usa recursión ni pila, lo que sirve igual en CPU y en GPU.
+  \item El trabajo se reparte \textbf{por costo}, con las interacciones de cada partícula en el
+        paso anterior, y no por número de partículas: en cúmulos densos una partícula del centro
+        cuesta muchas veces más que una del halo.
+\end{enumerate}
+Las versiones tienen la misma interfaz de línea de comandos y los mismos formatos de salida, de modo
+que se verifican (\code{tools/verify.py}) y se miden (\code{tools/bench.py}) con las mismas
+herramientas.
+
+% ---------------------------------------------------------------------------------------------
+\section{Verificación de correctitud}
+
+\code{verify.py} compara las aceleraciones del paso 0 con la suma directa $O(N^2)$ de
+\code{tools/direct\_sum.py}, que no usa ningún núcleo del proyecto, para no verificar el código con
+él mismo. El error relativo por partícula es $|\mathbf{a}-\mathbf{a}_\text{dir}|/|\mathbf{a}_\text{dir}|$.
+Se juzgan la mediana ($<0{,}10\,\theta^2$) y el percentil 99 ($<0{,}25\,\theta^2$); el máximo no, porque
+donde $|\mathbf{a}_\text{dir}|\approx 0$ el error relativo se infla. Para la energía se exige que
+$E_0$ coincida con la referencia ($10^{-8}$) y que la deriva $\max|E-E_0|/|E_0|$ no pase de $10^{-3}$
+en 100 pasos. Con $\theta=0$ el error es $\sim\num{1e-15}$: la suma directa exacta.
+
+\begin{table}[h]
+\centering\small
+\caption{Mediana del error relativo de las fuerzas ($N=\num{5000}$, $P=4$, $\theta=0{,}5$, 100 pasos;
+límite \num{2.5e-2}). Las 8 configuraciones pasan fuerzas y energía en todas las distribuciones
+(\code{results/verificacion.csv}); deriva máxima de energía \num{1.9e-4}. *Concentrada con $\Delta t=10^{-7}$.}
+\label{tab:verif}
+\begin{tabular}{lcccc}
+\toprule
+Configuración & uniforme & plummer & dos\_cumulos & concentrada* \\
+\midrule
+mp, OpenMP y CUDA (todas sus variantes) & \num{3.33e-3} & \num{2.14e-3} & \num{2.39e-3} & \num{1.37e-2} \\
+MPI Morton & \num{3.36e-3} & \num{2.12e-3} & \num{2.39e-3} & \num{1.36e-2} \\
+MPI ORB    & \num{3.28e-3} & \num{3.32e-3} & \num{3.45e-3} & \num{1.07e-2} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Seis configuraciones dan exactamente el mismo error, porque construyen el mismo árbol y lo recorren
+en el mismo orden (el CUDA usa el árbol de \code{core\_c}, en FP64). MPI difiere un poco porque cada
+proceso recibe pseudo-hojas podadas (el LET). El error con $P=1$ y con $P=4$ es el mismo, así que el
+paralelismo no agrega error.
+
+\textbf{Concentrada y el paso de tiempo.} Con $\Delta t=10^{-3}$, la energía de \emph{concentrada}
+falla en todas las versiones por igual (deriva $\approx 6$), aunque las fuerzas pasan. La nube densa
+($\sigma=10^{-3}$, $M\approx 0{,}9$) parte en reposo y colapsa en un tiempo dinámico
+$\sqrt{R^3/M}\approx\num{3e-5}$, 30 veces menor que $\Delta t$. No es un error del código: con
+$\theta=0$ y $\Delta t=10^{-6}$ la energía se conserva (\num{6e-6}). Con $\theta=0{,}5$, el error de
+aproximación se acumula durante el colapso y hace falta $\Delta t=10^{-7}$ (deriva \num{2.7e-5}).
+
+% ---------------------------------------------------------------------------------------------
+\section{Diseño de cada versión}
+
+\subsection{Python con multiprocessing}
+Un proceso padre y $P$ procesos trabajadores (\code{spawn}). Posiciones, masas, aceleraciones y
+costos viven en \code{multiprocessing.shared\_memory}, sin copias. El padre reparte tramos
+contiguos de igual costo acumulado (\code{cumsum} + \code{searchsorted}) y los coordina con
+\code{Pipe}: envía la orden a todos y después espera a todos. El enunciado pide comparar dos
+estrategias para el árbol:
+\begin{itemize}
+  \item \code{shared}: el padre construye el árbol y publica sus 9 arreglos en memoria compartida;
+        los trabajadores solo lo recorren.
+  \item \code{local}: cada trabajador reconstruye el árbol completo; no comparte nada, pero repite
+        el trabajo.
+\end{itemize}
+\textbf{Decisión: \code{shared}.} Con $N=\num{200000}$ empatan hasta $P=4$ (\SI{12.2}{s} contra
+\SI{12.6}{s}, dentro del ruido). Con $P=8$, \code{shared} es 14\,\% más rápida
+(\SI{9.10}{s} contra \SI{10.62}{s}), porque en \code{local} la fase \code{arbol} crece con $P$
+(0,23 $\to$ 1,52 $\to$ \SI{3.01}{s} con $P=1$, 8 y 16), mientras que en \code{shared} se queda en
+\SI{0.24}{s}. Construir $P$ veces el mismo árbol comparte memoria y núcleos con el recorrido. La
+ventaja se repitió en dos máquinas (11\,\% en la de A).
+
+\subsection{MPI con mpi4py}
+Cada proceso guarda solo sus partículas, y un paso hace, en orden:
+\begin{enumerate}
+  \item Calcula la caja global (\code{Allreduce}), para que las celdas queden alineadas entre procesos.
+  \item Reparte por costo con \code{--partition}. Con \textbf{Morton} se juntan códigos y costos
+        (\code{Allgatherv}) y la curva se corta en $P$ tramos de igual costo. Con \textbf{ORB} se
+        biseca el espacio recursivamente, por costo, en el eje más largo. Las partículas migran con
+        \code{Alltoallv}.
+  \item Construye el árbol local con \code{core\_py}.
+  \item Construye el \textbf{LET}: para cada otro proceso se poda el árbol local con la caja de sus
+        partículas. Un nodo que el receptor aceptaría desde el punto más cercano de su caja se manda
+        como pseudo-hoja (solo masa y centro de masa). Se intercambia con \code{Alltoallv};
+        \textbf{nunca viaja el árbol completo}.
+  \item Recorre el árbol local y cada LET recibido con la misma función, y suma las aceleraciones.
+\end{enumerate}
+El reparto por costo baja el desbalance en concentrada (\num{20000}, $P=4$) de 1,071 a 1,008. Solo se
+usan colectivas, llamadas en el mismo orden por todos, también por los procesos vacíos (con
+conteos 0); así no puede quedar una comunicación a medio emparejar. \textbf{Morton contra ORB:} los
+dos quedan balanceados (desbalance $\le 1{,}004$). ORB comunica menos porque sus cajas son compactas,
+pero hace 17\,\% más interacciones (92 contra 79 millones por proceso, $P=4$): sus cortes parten
+celdas del octree, que llegan en pedazos en varios LET. Con $P\le 8$ en una máquina pesa más el
+cálculo, y Morton gana.
+
+\subsection{C con OpenMP}
+El árbol se construye \textbf{por niveles en paralelo} desde el orden de Morton. En cada nivel se
+cuentan en paralelo los tramos de octante de cada padre, se asignan rangos contiguos de hijos y
+se crean en paralelo. Resulta exactamente la misma topología que en \code{core\_py}. Antes, con un
+solo hilo, la construcción era el 40\,\% del tiempo con 8 hilos. El recorrido se reparte por costo en
+$P$ tramos contiguos de partículas (localidad de Morton); se descartó \code{schedule(dynamic)},
+más simple pero con peor localidad y sin usar el historial de costos.
+
+\subsection{CUDA}
+Un hilo por partícula en orden de Morton, de modo que un warp toma 32 partículas vecinas que recorren
+casi los mismos nodos. El recorrido no usa recursión (\code{node\_next}), se hace en FP64 con el árbol
+plano en 9 arreglos de dispositivo, y las fases se miden con \code{cudaEvent}. \code{compute-sanitizer}
+(memcheck, racecheck, initcheck, synccheck) da 0 errores. \textbf{Asignación a warps:} un experimento
+con Morton, intercalada y aleatoria mide que Morton es 20–40\,\% más rápida (eficiencia de warp
+del 94\,\% contra el 78\,\%), y el control con $\theta=0$, donde todos los hilos recorren lo mismo,
+da 1,00$\times$: lo medido es divergencia dentro del warp. \textbf{Dónde construir el árbol}
+(\code{--arbol cpu|gpu}): también se construyó en la GPU, por niveles. En la T4 resultó 18–32\,\% más
+lento en total, porque sus kernels dan un hilo por nodo y los niveles altos quedan casi en serie.
+Se entrega con el árbol en CPU (\code{core\_c}) y la versión en GPU queda como opción medida.
+
+% ---------------------------------------------------------------------------------------------
+\section{Mediciones y análisis de escalado}
+
+\textbf{Metodología.} \code{bench.py}, distribución de Plummer, 10 pasos medidos después de un
+paso de calentamiento (compilación de Numba), mediana de 3 repeticiones, y variantes alternadas
+dentro de cada repetición para que el ruido de la sesión las afecte por igual. Todas las versiones de
+CPU se midieron en la máquina de la demo: Intel i5-10300H, 4 núcleos físicos y 8 hilos, WSL2, portátil
+conectado y en máximo rendimiento. Con $N=\num{200000}$, el rango entre repeticiones queda por debajo
+del 10\,\% de la mediana, salvo dos casos del 15\,\%.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{escalado_plummer_200000.png}
+\vspace{-0.5cm}
+\caption{Tiempo total de 10 pasos y speedup $T(1)/T(P)$, Plummer con $N=\num{200000}$.}
+\label{fig:escalado}
+\end{figure}
+
+\textbf{Resultado (figura~\ref{fig:escalado}).} Con $P=8$: mp \code{shared} $3{,}67\times$, OpenMP
+$2{,}97\times$, MPI Morton $2{,}40\times$, MPI ORB $1{,}91\times$. El speedup solo no ordena las
+versiones: OpenMP es la más rápida con un hilo (\SI{27.9}{s} contra \SI{33.4}{s} de mp, C contra
+Numba), y con $P=8$ quedan casi empatadas (\SI{9.4}{s} y \SI{9.1}{s}). Ninguna pasa de $3{,}7\times$
+con 8 hilos, y de $P=8$ a 16 ninguna mejora.
+
+\subsection{Por qué se aplanan las curvas}
+
+\textbf{Fracción secuencial (Amdahl).} En mp y OpenMP, la parte que no se reparte (ordenamiento y
+árbol) es el 1,4\,\% y el 2,2\,\% del total con $P=1$. Con $f=0{,}022$, Amdahl,
+$S=1/(f+(1-f)/P)$, permite $3{,}8\times$ con $P=4$ y $7\times$ con $P=8$. Sin embargo, la fase
+\code{recorrido} sola, que no tiene parte serial ni comunicación, da $2{,}8\times$ con $P=4$
+(mp: 32,8 $\to$ \SI{11.6}{s}). \textbf{Amdahl no explica el aplanamiento de las versiones de memoria
+compartida.}
+
+\textbf{El techo del hardware.} Para separar el código del hardware, corrimos $k$ copias
+\emph{independientes} de OpenMP con un hilo al mismo tiempo (tabla~\ref{tab:throughput},
+\code{results/throughput/}). No se comunican ni se esperan; aun así, cada una se alarga, porque
+comparten la caché L3, el ancho de banda de memoria y el presupuesto de potencia (el turbo baja con
+más núcleos activos). El trabajo total con 4 copias es $2{,}64\times$, justo lo que miden OpenMP
+($2{,}45\times$) y mp ($2{,}74\times$) con $P=4$: las versiones ya están en el techo de la máquina.
+El experimento no separa cuánto es memoria y cuánto es frecuencia.
+
+\begin{table}[h]
+\centering\small
+\caption{$k$ copias independientes de OpenMP con un hilo (Plummer \num{200000}, 10 pasos, mediana
+de 3). Trabajo total $= k\,T_1/T_k$.}
+\label{tab:throughput}
+\begin{tabular}{ccccc}
+\toprule
+$k$ & 1 & 2 & 4 & 8 \\
+\midrule
+Tiempo por copia & \SI{31.6}{s} & \SI{35.4}{s} & \SI{48.0}{s} & \SI{73.3}{s} \\
+Trabajo total    & 1,00 & 1,79 & 2,64 & 3,45 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Núcleos físicos frente a hilos virtuales.} De $P=4$ a 8, el recorrido baja solo 27\,\% en
+mp (11,6 $\to$ \SI{8.5}{s}) y 22\,\% en OpenMP (10,8 $\to$ \SI{8.4}{s}): los dos hilos de
+hyper-threading de un núcleo comparten sus unidades de cálculo y su caché. Con las copias
+independientes, la ganancia de 4 a 8 es la misma, $3{,}45/2{,}64=1{,}31\times$. En OpenMP, además,
+la construcción paralela del árbol empeora con hyper-threading (0,21 $\to$ \SI{0.55}{s}).
+
+\textbf{Más procesos que núcleos ($P=12$, 16).} En mp y OpenMP no se gana nada, porque no queda
+hardware libre. En MPI el tiempo empeora (14,4 $\to$ \SI{20.1}{s} con Morton, 18,0 $\to$
+\SI{33.2}{s} con ORB): con 16 procesos en 8 hilos, el sistema operativo desaloja procesos y cada
+colectiva espera al último.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.86\textwidth]{fases_plummer_200000.png}
+\vspace{-0.3cm}
+\caption{Desglose por fase con $P=1$ y $P=8$ (Plummer \num{200000}; el número es la mediana del total).}
+\label{fig:fases}
+\end{figure}
+
+\textbf{MPI: la comunicación es su fracción secuencial} (figura~\ref{fig:fases}). Con Morton, la
+fase \code{comunicacion} (construir y mandar el LET, más esperar en las colectivas) pasa del 2\,\%
+del total con $P=1$ al 17\,\%, 32\,\% y 57\,\% con $P=4$, 8 y 16. Esto pasa porque cada proceso
+junta los $N$ códigos para calcular los cortes, y el LET recibido crece con el número de vecinos.
+Con ORB, además, la bisección completa se repite en cada proceso: \code{ordenamiento} pasa de 0,2
+a \SI{5.1}{s} con $P=16$. Por eso el óptimo de MPI es $P=4$, los núcleos físicos, y ORB se aplana
+antes que Morton.
+
+\subsection{Desglose por fase en la GPU}
+
+En la T4 (figura~\ref{fig:cuda}), un paso con $N=\num{200000}$ tarda \SI{0.272}{s} en Plummer:
+ordenamiento \SI{0.046}{s}, árbol \SI{0.036}{s} (los dos en CPU), recorrido \SI{0.188}{s}
+(incluye subir el árbol, las posiciones y las masas) e integración \SI{0.003}{s}. El recorrido escala
+linealmente con $N$ y es el 69\,\% del paso. La parte en CPU, alrededor del 30\,\%, es el techo de
+Amdahl de esta versión: aunque el kernel fuera instantáneo, el paso no bajaría de ese 30\,\%. Es
+también la razón para intentar el árbol en la GPU, que con el algoritmo por niveles todavía no gana.
+Como referencia, el mejor tiempo de CPU con $P=8$ es \SI{0.91}{s} por paso, unas 3,3 veces más
+(en otra máquina). En la demo con la GTX 1650, Windows mata los kernels de más de 2\,s (TDR) en la
+GPU que maneja la pantalla; los medimos hasta 4,7\,s sin problema porque esa GPU no maneja la
+pantalla del portátil.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.9\textwidth]{cuda_fases.png}
+\vspace{-0.3cm}
+\caption{CUDA en la T4 con el árbol en CPU: fracción del tiempo por fase y tiempo por paso.}
+\label{fig:cuda}
+\end{figure}
+
+% ---------------------------------------------------------------------------------------------
+\section{Historial de git y trabajo en equipo}
+
+\code{main} está protegida: solo entra por pull request con una aprobación y con \code{verify.py}
+en verde. Hubo revisión cruzada (B revisa a A, C revisa a B, A revisa a C), ramas cortas
+\code{feat/}, \code{fix/}, \code{bench/} y \code{docs/}, y mensajes \code{tipo(alcance): qué y por
+qué}. Fueron más de 30 PR y 120 commits. Los tags \code{v0.1-correcto} (las cuatro versiones pasan),
+\code{v1.0-freeze} y \code{v1.0-entrega} marcan los hitos. La revisión encontró errores reales
+antes de entrar a \code{main}: un Makefile que no recompilaba al cambiar un \code{.h}, merges que
+deshacían correcciones, mediciones copiadas entre repeticiones y un CSV con datos de la etapa
+equivocada. Las mediciones viven en \code{results/} como CSV, junto con las herramientas que las
+producen, para que todo número del informe sea reproducible.
+
+% ---------------------------------------------------------------------------------------------
+\section{Conclusiones}
+
+En esta máquina, las versiones de memoria compartida (mp \code{shared} y OpenMP) son las más
+rápidas en CPU, unos \SI{9}{s} con $P=8$, y su límite no es el algoritmo sino el hardware: con 4
+núcleos rinden lo mismo que 4 programas independientes. MPI paga una comunicación que crece con $P$,
+y su óptimo son los núcleos físicos. En MPI conviene Morton sobre ORB, porque el cálculo extra de
+ORB pesa más que la comunicación que ahorra. CUDA es la más rápida, unas 3 veces el mejor CPU,
+y su límite pasa a ser la parte que queda en la CPU. En todas, repartir por costo y no por
+partículas es lo que mantiene el balance en las distribuciones densas. Con más tiempo
+probaríamos un LET con varias cajas por proceso y la construcción del árbol en GPU con
+\emph{scan} paralelo, en lugar de por niveles.
+
+\end{document}
