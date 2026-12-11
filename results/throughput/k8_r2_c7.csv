@@ -1,0 +1,5 @@
+version,N,P,fase,segundos
+omp,200000,1,ordenamiento,0.815692
+omp,200000,1,arbol,0.697299
+omp,200000,1,recorrido,76.656510
+omp,200000,1,integracion,0.037465
