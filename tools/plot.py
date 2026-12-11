@@ -91,6 +91,8 @@ def plot_scaling(data, args, out_path):
     fig, (ax_time, ax_speedup) = plt.subplots(1, 2, figsize=(10, 4))
     max_p = 1
     all_procs = set()
+    end_labels = []       # [y, x, nombre] del último punto de cada serie de speedup
+    series_procs = {}     # nombre -> P medidos
     for i, (name, medians) in enumerate(data):
         procs = sorted(p for p in medians if "total" in medians[p])
         if 1 not in procs:
@@ -103,14 +105,14 @@ def plot_scaling(data, args, out_path):
         style = dict(color=COLORS[i], marker=MARKERS[i], linewidth=2, markersize=6)
         ax_time.plot(procs, total, label=name, **style)
         ax_speedup.plot(procs, speedup, **style)
-        # Nombre al final de cada línea de speedup (etiqueta directa, además de la leyenda)
-        ax_speedup.annotate(name, (procs[-1], speedup[-1]), xytext=(6, 0), textcoords="offset points",
-                            va="center", fontsize=8, color=INK)
+        end_labels.append([speedup[-1], procs[-1], name])
+        series_procs[name] = set(procs)
 
-    ideal = [1, max_p]
-    ax_speedup.plot(ideal, ideal, color=INK_SECONDARY, linewidth=1, linestyle="--")
-    ax_speedup.text(6, 6.4, "ideal ", fontsize=8, color=INK_SECONDARY, ha="right")
-    ax_speedup.set_ylim(0, max(args.hilos, 4) + 1)   # sin esto la recta ideal hasta 16 aplasta las curvas
+    y_top = max(args.hilos, 4) + 1        # sin tope, la recta ideal hasta 16 aplasta las curvas
+    ax_speedup.set_ylim(0, y_top)
+    ax_speedup.plot([1, max_p], [1, max_p], color=INK_SECONDARY, linewidth=1, linestyle="--")
+    ax_speedup.text(0.7 * y_top, 0.7 * y_top, "ideal ", fontsize=8, color=INK_SECONDARY, ha="right")
+    label_series_ends(ax_speedup, end_labels, min_gap=0.04 * y_top)
     for ax in (ax_time, ax_speedup):
         mark_cores(ax, args.nucleos, args.hilos)
         ax.set_xlim(0, max_p + 3)
@@ -118,11 +120,36 @@ def plot_scaling(data, args, out_path):
     style_axis(ax_time, f"Tiempo total, {args.tipo}, N = {thousands(args.n)}", "segundos (mediana)")
     style_axis(ax_speedup, "Speedup T(1) / T(P)", "speedup")
     ax_time.set_ylim(bottom=0)
-    ax_time.legend(frameon=False, fontsize=8, labelcolor=INK)
-    fig.tight_layout()
+    # Leyenda en una fila sobre las dos gráficas: dentro de un eje termina tapando algún punto
+    fig.legend(*ax_time.get_legend_handles_labels(), loc="upper center", ncol=len(data), frameon=False,
+               fontsize=8, labelcolor=INK)
+
+    # Pie de figura: qué series no tienen todos los P (su línea une los puntos vecinos)
+    notes = []
+    for p in sorted(all_procs):
+        missing = [name for name, procs in series_procs.items() if p not in procs]
+        if missing:
+            notes.append(f"sin P = {p}: {', '.join(missing)}")
+    bottom = 0.0
+    if notes:
+        fig.text(0.01, 0.01, "Las líneas unen solo los P medidos; " + "; ".join(notes) + ".",
+                 fontsize=8, color=INK_SECONDARY)
+        bottom = 0.05
+    fig.tight_layout(rect=(0, bottom, 1, 0.93))
     fig.savefig(out_path, dpi=200)
     plt.close(fig)
     print(f"Escrito {out_path}")
+
+
+def label_series_ends(ax, end_labels, min_gap):
+    """Nombre de cada serie a la derecha de su último punto. Si dos quedan más cerca que min_gap en y,
+    se separan hacia arriba (de abajo hacia arriba), para que no se monten."""
+    end_labels.sort()
+    for k in range(1, len(end_labels)):
+        if end_labels[k][0] - end_labels[k - 1][0] < min_gap:
+            end_labels[k][0] = end_labels[k - 1][0] + min_gap
+    for y, x, name in end_labels:
+        ax.text(x + 0.5, y, name, va="center", fontsize=8, color=INK)
 
 
 def plot_phases(data, args, out_path):
