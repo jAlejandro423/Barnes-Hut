@@ -26,33 +26,68 @@ pip install -r requirements.txt
 ## Uso
 
 ```bash
-# Generar una distribución
-python tools/gen_dist.py --tipo uniforme --n 20000 --seed 42 -o data/u20k.txt
+# Generar una distribución (uniforme, plummer, dos_cumulos, concentrada)
+python tools/gen_dist.py --tipo plummer --n 200000 --seed 42 -o data/p200k.txt
 
-# Verificar una versión contra la suma directa
-python tools/verify.py --version mp --n 5000 --theta 0.5
-
-# Medir escalado
-python tools/bench.py --version mp --procs 1 2 4 8
-
-# MPI
-mpirun -n 4 python mpi/main.py --input data/u20k.txt --steps 100
-
-# C con OpenMP
-make -C c_omp && OMP_NUM_THREADS=4 ./c_omp/bh --input data/u20k.txt --steps 100
+# Correr cada versión
+python python_mp/main.py --input data/p200k.txt --workers 4 --strategy shared      # o local
+mpirun -n 4 python mpi/main.py --input data/p200k.txt --partition morton            # o orb
+make -C c_omp && ./c_omp/bh --input data/p200k.txt --workers 4
+make -C cuda && ./cuda/bh --input data/p200k.txt --arbol cpu                        # o gpu
 ```
 
 Todas las versiones aceptan la misma interfaz:
 `--input --steps --dt --theta --eps --workers --partition --dump-forces --energy-log --timing`.
+En MPI, `--oversubscribe` permite más procesos que núcleos. La versión CUDA también corre en Colab
+con `cuda/barnes_hut_colab.ipynb`, que trae la sesión probada en una T4.
+
+## Herramientas (`tools/`)
+
+| Herramienta | Para qué |
+| ----------- | -------- |
+| `gen_dist.py` | Genera las cuatro distribuciones con semilla fija. |
+| `direct_sum.py` | Suma directa O(N²), la referencia de fuerzas y energía. |
+| `verify.py` | Correctitud: fuerzas del paso 0 contra la suma directa y conservación de la energía. |
+| `bench.py` | Escalado con varios P y repeticiones; CSV por fase. |
+| `plot.py` | Gráficas de escalado y desglose por fase a partir de los CSV de `bench.py`. |
+| `demo.py` | Demo en vivo: corre las versiones sobre una distribución y comprueba fuerzas con N completo. |
+
+```bash
+# Verificar (N = 5000, 100 pasos); --variante agrega argumentos a la versión, --resumen agrega una fila al CSV
+python tools/verify.py --version omp --workers 4 --tipo plummer
+python tools/verify.py --version mpi --variante "--partition orb" --workers 4 --resumen results/verificacion.csv
+
+# Medir escalado alternando variantes en cada repetición
+python tools/bench.py --version mp --variant "--strategy shared" --variant "--strategy local" --procs 1 2 4 8
+
+# Gráficas del informe
+python tools/plot.py --n 200000
+
+# Demo con una distribución desconocida
+python tools/demo.py --input distribucion.txt --versions mp mpi omp cuda --workers 4
+```
+
+Para distribuciones muy densas (como `concentrada`), la energía solo se conserva con un `--dt` mucho
+menor que el tiempo dinámico √(R³/M) de la región densa: con θ = 0,5 hace falta `--dt 1e-7`.
 
 ## Formato de entrada
 
 Archivo de texto con N filas y 7 columnas: `x y z vx vy vz m`.
 
+## Resultados y documentación
+
+- `results/verificacion.csv`: las 8 configuraciones (mp shared/local, MPI Morton/ORB, OpenMP,
+  CUDA con árbol en CPU/GPU) pasan `verify.py` en las cuatro distribuciones.
+- `results/bench_*.csv`: escalado por fase (máquina de la demo: i5-10300H, 4 núcleos / 8 hilos;
+  CUDA en una T4). `results/throughput/`: copias independientes para medir el techo del hardware.
+- `results/*.png`: gráficas del informe.
+- `docs/informe/`: informe final (LaTeX y PDF).
+- `docs/notas/`: notas de diseño de cada integrante y la guía de modificaciones para la demo de MPI.
+
 ## Equipo
 
-| Integrante | Rol principal                                        |
-| ---------- | ---------------------------------------------------- |
-| A          | Herramientas comunes, Python multiprocessing, informe |
-| B          | MPI                                                  |
-| C          | C con OpenMP y CUDA                                  |
+| Integrante | Rol principal | Segundo dueño de |
+| ---------- | ------------- | ---------------- |
+| A | Herramientas comunes, núcleo Python (árbol), Python multiprocessing, informe | MPI |
+| B | MPI, núcleo Python (Morton y recorrido), recorrido en CUDA | CUDA |
+| C | Núcleo C, OpenMP y CUDA | Python multiprocessing |
